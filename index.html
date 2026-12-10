@@ -59,6 +59,7 @@ label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}
     </div>
     <div class="row">
       <label>Altezza cm <input type="number" id="h" value="167" min="120" max="230" inputmode="numeric"></label>
+      <label>Esercizio <select id="ex"><option>Squat</option><option>Affondi</option><option>Bulgaro</option><option>Stacco</option></select></label>
       <label>Formato <select id="fmt"><option>4:3</option><option>16:9</option><option>9:16</option></select></label>
       <label>Modello <select id="model"><option value="lite">leggero</option><option value="full">preciso</option></select></label>
       <label><input type="checkbox" id="voice" checked style="min-height:0;width:20px;height:20px"> Voce</label>
@@ -162,7 +163,8 @@ const v = $('v'), c = $('c'), ctx = c.getContext('2d');
 let facing = 'user', skeletonOnly = false, stream = null, lm = null, coach = null, running = false, wake = null;
 let stage = '', delegate = '', errCount = 0, lastErr = '';
 let lastVideoTime = -1, fpsEma = 0, lastTick = 0, lastDetMs = 0;
-try { const h = localStorage.getItem('h'); if (h) $('h').value = h; } catch (e) {}
+try { const h = localStorage.getItem('h'); if (h) $('h').value = h; const x = localStorage.getItem('ex'); if (x) $('ex').value = x; } catch (e) {}
+$('ex').onchange = () => { try { localStorage.setItem('ex', $('ex').value); } catch (e) {} };
 
 function speak(txt) {
   if (!$('voice').checked || !('speechSynthesis' in window)) return;
@@ -265,27 +267,52 @@ function loop() {
 }
 
 function loadHist() { try { return JSON.parse(localStorage.getItem('sessions') || '[]'); } catch (e) { return []; } }
-function statsOf(reps) {
-  const best = Math.max(...reps.map(r => r.mcv)), last = reps[reps.length - 1].mcv;
-  return { avg: reps.reduce((a, r) => a + r.mcv, 0) / reps.length, loss: best > 0 ? Math.max((best - last) / best * 100, 0) : 0 };
+function mean(a) { return a.reduce((x, y) => x + y, 0) / a.length; }
+function lossOf(vs) {
+  const k = Math.min(3, Math.floor(vs.length / 2)); if (k < 1) return 0;
+  const f = mean(vs.slice(0, k)), l = mean(vs.slice(-k));
+  return f > 0 ? Math.max((f - l) / f * 100, 0) : 0;
 }
-function reportText(se) {
-  const d = new Date(se.d), dd = d.toLocaleDateString('it-IT') + ' ' + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
-  return `Serie ${dd}: ${se.reps.length} rip, velocita' media ${fmt(se.avg, 2)} m/s, calo ${fmt(se.loss, 0)}%\n` +
-    se.reps.map(r => `Rip ${r.n}: giu' ${fmt(r.e)} s, su ${fmt(r.c)} s, ${fmt(r.v, 2)} m/s, anca -${fmt(r.x, 0)} cm`).join('\n');
+function medOf(a) { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; }
+function statsOf(reps) { const vs = reps.map(r => r.mcv); return { avg: mean(vs), loss: lossOf(vs) }; }
+function seStats(se) { const vs = se.reps.map(r => r.v); return { avg: mean(vs), loss: lossOf(vs), med: medOf(vs) }; }
+function drawTable(title, head, rows) {
+  const W = 1000, rh = 60, pad = 30, y0 = pad + 70, H = y0 + rh * (rows.length + 1) + pad;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = '#101418'; g.fillRect(0, 0, W, H);
+  g.textAlign = 'left'; g.fillStyle = '#E8EDF1'; g.font = 'bold 34px system-ui,sans-serif'; g.fillText(title, pad, pad + 36);
+  const cw = (W - 2 * pad) / head.length; g.font = '26px system-ui,sans-serif';
+  const put = (t, i, y) => { g.textAlign = i ? 'right' : 'left'; g.fillText(t, i ? pad + cw * (i + 1) : pad, y); };
+  g.fillStyle = '#A3AFBA'; head.forEach((h, i) => put(h, i, y0 + 40));
+  rows.forEach((r, j) => { const y = y0 + rh * (j + 1);
+    g.strokeStyle = '#2A333B'; g.beginPath(); g.moveTo(pad, y); g.lineTo(W - pad, y); g.stroke();
+    g.fillStyle = r.warn ? '#F2B84B' : '#E8EDF1'; r.forEach((c, i) => put(String(c), i, y + 40)); });
+  return cv;
+}
+async function shareCanvas(cv, name) {
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png')), file = new File([blob], name + '.png', { type: 'image/png' });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } }
+  catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '.png'; a.click();
 }
 function showSession(se, el) {
+  const st = seStats(se), ex = se.ex || 'Squat';
+  const isBad = r => Math.abs(r.v - st.med) > 0.4 * st.med;
   el.style.display = 'block';
-  el.innerHTML = `<b>${reportText(se).split('\n')[0]}</b><br>` + se.reps.map(r => `Rip ${r.n}: giu' ${fmt(r.e)} s · su ${fmt(r.c)} s · ${fmt(r.v, 2)} m/s · anca -${fmt(r.x, 0)} cm`).join('<br>') +
-    `<div class="row"><button data-share>Condividi</button></div>`;
-  el.querySelector('[data-share]').onclick = async () => {
-    const t = reportText(se);
-    try { if (navigator.share) await navigator.share({ text: t }); else { await navigator.clipboard.writeText(t); $('last').textContent = 'Report copiato'; } } catch (e) {}
+  el.innerHTML = `<b>${ex} · ${timeOf(se.d)} · ${se.reps.length} rip</b> · ${fmt(st.avg, 2)} m/s medi · calo ${fmt(st.loss, 0)}%` +
+    `<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:13px;text-align:right"><tr style="color:var(--mut)"><td style="text-align:left">Rip</td><td>giu' s</td><td>su s</td><td>m/s</td><td>anca cm</td></tr>` +
+    se.reps.map(r => { const bad = isBad(r);
+      return `<tr style="border-top:1px solid var(--line)${bad ? ';color:var(--warn)' : ''}"><td style="text-align:left">${r.n}</td><td>${fmt(r.e)}</td><td>${fmt(r.c)}</td><td>${fmt(r.v, 2)}${bad ? ' ?' : ''}</td><td>-${fmt(r.x, 0)}</td></tr>`; }).join('') +
+    `</table><div style="color:var(--mut);margin-top:4px">? = velocita' molto diversa dalle altre: misura incerta</div>` +
+    `<div class="row"><button data-share>Condividi tabella</button></div>`;
+  el.querySelector('[data-share]').onclick = () => {
+    const rows = se.reps.map(r => { const a = [r.n, fmt(r.e), fmt(r.c), fmt(r.v, 2) + (isBad(r) ? ' ?' : ''), '-' + fmt(r.x, 0)]; a.warn = isBad(r); return a; });
+    shareCanvas(drawTable(`${ex} ${dayKey(se.d)} ${timeOf(se.d)} - ${se.reps.length} rip, ${fmt(st.avg, 2)} m/s, calo ${fmt(st.loss, 0)}%`, ['Rip', "Giu' s", 'Su s', 'm/s', 'Anca cm'], rows), 'serie-' + se.d);
   };
 }
 function endSet(reps) {
   const st = statsOf(reps);
-  const se = { d: Date.now(), avg: st.avg, loss: st.loss, h: parseFloat($('h').value) || 167,
+  const se = { d: Date.now(), ex: $('ex').value, avg: st.avg, loss: st.loss, h: parseFloat($('h').value) || 167,
     reps: reps.map(r => ({ n: r.n, e: +r.tEcc.toFixed(2), c: +r.tCon.toFixed(2), v: +r.mcv.toFixed(2), x: +r.dropCm.toFixed(0) })) };
   const a = loadHist(); a.unshift(se);
   try { localStorage.setItem('sessions', JSON.stringify(a.slice(0, 500))); } catch (e) {}
@@ -297,10 +324,11 @@ function endSet(reps) {
 $('stopSet').onclick = () => { if (coach && coach.reps.length && coach.phase !== 'done') { coach.phase = 'done'; endSet(coach.reps); } };
 function dayKey(ts) { return new Date(ts).toLocaleDateString('it-IT'); }
 function timeOf(ts) { return new Date(ts).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); }
-function dayText(day) {
-  const n = day.reduce((a, se) => a + se.reps.length, 0);
-  return `Giornata ${dayKey(day[0].d)}: ${day.length} serie, ${n} rip\n` + [...day].reverse().map(se => reportText(se)).join('\n\n');
+function dayRows(day) {
+  return [...day].reverse().map(se => { const st = seStats(se);
+    return [timeOf(se.d), se.ex || 'Squat', se.reps.length, fmt(st.avg, 2), fmt(st.loss, 0) + '%', fmt(mean(se.reps.map(r => r.x)), 0)]; });
 }
+const DAYHEAD = ['Ora', 'Esercizio', 'Rip', 'm/s', 'Calo', 'Anca cm'];
 $('hist').onclick = () => {
   const box = $('histBox'), a = loadHist();
   if (box.style.display === 'block') { box.style.display = 'none'; return; }
@@ -311,22 +339,20 @@ $('hist').onclick = () => {
   const today = dayKey(Date.now());
   box.innerHTML = '';
   [...days.entries()].forEach(([k, day], di) => {
-    const n = day.reduce((x, se) => x + se.reps.length, 0), avg = day.reduce((x, se) => x + se.avg * se.reps.length, 0) / n;
+    const n = day.reduce((x, se) => x + se.reps.length, 0), avg = day.reduce((x, se) => x + seStats(se).avg * se.reps.length, 0) / n;
+    const title = `${k === today ? 'Oggi' : k} · ${day.length} serie · ${n} rip · ${fmt(avg, 2)} m/s`;
     const wrap = document.createElement('div'); wrap.style.cssText = 'border-bottom:1px solid var(--line);padding:6px 0';
-    const head = document.createElement('div'); head.style.cursor = 'pointer';
-    head.innerHTML = `<b>${k === today ? 'Oggi' : k}</b> · ${day.length} serie · ${n} rip · ${fmt(avg, 2)} m/s medi`;
-    const list = document.createElement('div'); list.style.display = di === 0 ? 'block' : 'none';
-    [...day].reverse().forEach((se, i) => {
-      const r = document.createElement('div'); r.style.cssText = 'padding:4px 0 4px 12px;cursor:pointer;color:var(--mut)';
-      r.textContent = `${i + 1}. ${timeOf(se.d)} · ${se.reps.length} rip · ${fmt(se.avg, 2)} m/s · calo ${fmt(se.loss, 0)}%`;
-      r.onclick = () => showSession(se, $('sum'));
-      list.appendChild(r);
-    });
-    const sh = document.createElement('button'); sh.textContent = 'Condividi giornata'; sh.style.cssText = 'min-height:36px;margin:4px 0 0 12px';
-    sh.onclick = async () => { const t = dayText(day); try { if (navigator.share) await navigator.share({ text: t }); else { await navigator.clipboard.writeText(t); $('last').textContent = 'Giornata copiata'; } } catch (e) {} };
-    list.appendChild(sh);
-    head.onclick = () => { list.style.display = list.style.display === 'none' ? 'block' : 'none'; };
-    wrap.append(head, list); box.appendChild(wrap);
+    const head = document.createElement('div'); head.style.cssText = 'cursor:pointer;font-weight:700'; head.textContent = title;
+    const body = document.createElement('div'); body.style.display = di === 0 ? 'block' : 'none';
+    const t = document.createElement('table'); t.style.cssText = 'width:100%;border-collapse:collapse;font-size:13px;text-align:right;margin-top:4px';
+    t.innerHTML = '<tr style="color:var(--mut)">' + DAYHEAD.map((h, i) => `<td${i ? '' : ' style="text-align:left"'}>${h}</td>`).join('') + '</tr>';
+    const ordered = [...day].reverse();
+    dayRows(day).forEach((r, i) => { const tr = document.createElement('tr'); tr.style.cssText = 'border-top:1px solid var(--line);cursor:pointer';
+      tr.innerHTML = r.map((c, j) => `<td${j ? '' : ' style="text-align:left"'}>${c}</td>`).join(''); tr.onclick = () => showSession(ordered[i], $('sum')); t.appendChild(tr); });
+    const sh = document.createElement('button'); sh.textContent = 'Condividi tabella giornata'; sh.style.cssText = 'min-height:36px;margin-top:6px';
+    sh.onclick = () => shareCanvas(drawTable(title, DAYHEAD, dayRows(day)), 'giornata-' + k.replace(/\//g, '-'));
+    body.append(t, sh); head.onclick = () => { body.style.display = body.style.display === 'none' ? 'block' : 'none'; };
+    wrap.append(head, body); box.appendChild(wrap);
   });
 };
 
