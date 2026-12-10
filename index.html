@@ -22,7 +22,7 @@ video{object-fit:contain}
 #msg{position:absolute;left:0;right:0;top:46%;text-align:center;font-size:18px;font-weight:700;padding:0 24px;pointer-events:none;text-shadow:0 1px 6px #000}
 #bar{position:absolute;left:24px;right:24px;top:52%;height:8px;border-radius:4px;background:rgba(42,51,59,.9);display:none}
 #bar i{display:block;height:8px;border-radius:4px;background:var(--ok);width:0}
-#panel{background:var(--panel);border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:14px 16px max(14px,env(safe-area-inset-bottom))}
+#panel{max-height:48vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:14px 16px max(14px,env(safe-area-inset-bottom))}
 #last{font-size:14px;min-height:20px}
 #info{font-size:12px;color:var(--mut);margin-top:4px;min-height:16px}
 .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
@@ -48,11 +48,14 @@ label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}
   <div id="panel">
     <div id="last">Premi "Avvia", poi mettiti di profilo, intero in inquadratura, e resta fermo 3 secondi.</div>
     <div id="sum"></div>
+    <div id="histBox" style="display:none;font-size:13px;line-height:1.5;margin-top:8px"></div>
     <div id="info"></div>
     <div class="row">
       <button class="main" id="go">Avvia</button>
       <button id="cam">Camera: frontale</button>
       <button id="view">Vista: video</button>
+      <button id="stopSet">Termina serie</button>
+      <button id="hist">Storico</button>
     </div>
     <div class="row">
       <label>Altezza cm <input type="number" id="h" value="167" min="120" max="230" inputmode="numeric"></label>
@@ -78,7 +81,12 @@ class Coach {
   // s: {ok, hipX, hipY, shY, noseY, ankY} in pixel; ritorna lista di eventi
   feed(t, s) {
     const ev = [];
-    if (!s.ok) { if (this.lostSince == null) this.lostSince = t; if (t - this.lostSince > 3) ev.push({ type: 'lost' }); return ev; }
+    if (this.phase === 'ready' && this.reps.length) {
+      const lim = this.state === 'down' ? 12 : 8;
+      const lostLong = this.lostSince != null && t - this.lostSince > 3;
+      if (t - this.tLastRepEnd > lim || lostLong) { this.phase = 'done'; ev.push({ type: 'end', reps: this.reps }); return ev; }
+    }
+    if (!s.ok) { if (this.lostSince == null) this.lostSince = t; if (t - this.lostSince > 3 && this.phase !== 'done') ev.push({ type: 'lost' }); return ev; }
     this.lostSince = null;
     if (this.phase === 'cal') return this._calibrate(t, s, ev);
     const k = 0.5;
@@ -110,7 +118,6 @@ class Coach {
         this.tLastTop = t;
       }
     }
-    if (this.reps.length && this.state === 'up' && t - this.tLastRepEnd > 8) { this.phase = 'done'; ev.push({ type: 'end', reps: this.reps }); }
     return ev;
   }
   _calibrate(t, s, ev) {
@@ -257,16 +264,71 @@ function loop() {
   $('info').textContent = `rilevamento ${fmt(lastDetMs, 0)} ms | v. spalla ${fmt(coach.vUp, 2)} m/s | modello ${$('model').value} (${delegate}) v${VER}`;
 }
 
-function endSet(reps) {
+function loadHist() { try { return JSON.parse(localStorage.getItem('sessions') || '[]'); } catch (e) { return []; } }
+function statsOf(reps) {
   const best = Math.max(...reps.map(r => r.mcv)), last = reps[reps.length - 1].mcv;
-  const loss = best > 0 ? (best - last) / best * 100 : 0;
-  const avg = reps.reduce((a, r) => a + r.mcv, 0) / reps.length;
-  speak(`Serie conclusa. ${reps.length} ripetizioni. Calo di velocita' ${Math.round(loss)} per cento.`);
-  $('sum').style.display = 'block';
-  $('sum').innerHTML = `<b>Serie conclusa: ${reps.length} rip</b> · velocita' media ${fmt(avg, 2)} m/s · calo ${fmt(Math.max(loss, 0), 0)}%<br>` +
-    reps.map(r => `Rip ${r.n}: ${fmt(r.tEcc)} s giu', ${fmt(r.tCon)} s su, ${fmt(r.mcv, 2)} m/s`).join('<br>');
+  return { avg: reps.reduce((a, r) => a + r.mcv, 0) / reps.length, loss: best > 0 ? Math.max((best - last) / best * 100, 0) : 0 };
+}
+function reportText(se) {
+  const d = new Date(se.d), dd = d.toLocaleDateString('it-IT') + ' ' + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  return `Serie ${dd}: ${se.reps.length} rip, velocita' media ${fmt(se.avg, 2)} m/s, calo ${fmt(se.loss, 0)}%\n` +
+    se.reps.map(r => `Rip ${r.n}: giu' ${fmt(r.e)} s, su ${fmt(r.c)} s, ${fmt(r.v, 2)} m/s, anca -${fmt(r.x, 0)} cm`).join('\n');
+}
+function showSession(se, el) {
+  el.style.display = 'block';
+  el.innerHTML = `<b>${reportText(se).split('\n')[0]}</b><br>` + se.reps.map(r => `Rip ${r.n}: giu' ${fmt(r.e)} s · su ${fmt(r.c)} s · ${fmt(r.v, 2)} m/s · anca -${fmt(r.x, 0)} cm`).join('<br>') +
+    `<div class="row"><button data-share>Condividi</button></div>`;
+  el.querySelector('[data-share]').onclick = async () => {
+    const t = reportText(se);
+    try { if (navigator.share) await navigator.share({ text: t }); else { await navigator.clipboard.writeText(t); $('last').textContent = 'Report copiato'; } } catch (e) {}
+  };
+}
+function endSet(reps) {
+  const st = statsOf(reps);
+  const se = { d: Date.now(), avg: st.avg, loss: st.loss, h: parseFloat($('h').value) || 167,
+    reps: reps.map(r => ({ n: r.n, e: +r.tEcc.toFixed(2), c: +r.tCon.toFixed(2), v: +r.mcv.toFixed(2), x: +r.dropCm.toFixed(0) })) };
+  const a = loadHist(); a.unshift(se);
+  try { localStorage.setItem('sessions', JSON.stringify(a.slice(0, 500))); } catch (e) {}
+  speak(`Serie conclusa. ${reps.length} ripetizioni. Calo di velocita' ${Math.round(st.loss)} per cento.`);
+  $('histBox').style.display = 'none';
+  showSession(se, $('sum'));
   say('Serie conclusa. "Ricomincia" per una nuova serie.');
 }
+$('stopSet').onclick = () => { if (coach && coach.reps.length && coach.phase !== 'done') { coach.phase = 'done'; endSet(coach.reps); } };
+function dayKey(ts) { return new Date(ts).toLocaleDateString('it-IT'); }
+function timeOf(ts) { return new Date(ts).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); }
+function dayText(day) {
+  const n = day.reduce((a, se) => a + se.reps.length, 0);
+  return `Giornata ${dayKey(day[0].d)}: ${day.length} serie, ${n} rip\n` + [...day].reverse().map(se => reportText(se)).join('\n\n');
+}
+$('hist').onclick = () => {
+  const box = $('histBox'), a = loadHist();
+  if (box.style.display === 'block') { box.style.display = 'none'; return; }
+  $('sum').style.display = 'none'; box.style.display = 'block';
+  if (!a.length) { box.textContent = 'Nessuna serie salvata (si salvano su questo telefono).'; return; }
+  const days = new Map();
+  a.forEach(se => { const k = dayKey(se.d); if (!days.has(k)) days.set(k, []); days.get(k).push(se); });
+  const today = dayKey(Date.now());
+  box.innerHTML = '';
+  [...days.entries()].forEach(([k, day], di) => {
+    const n = day.reduce((x, se) => x + se.reps.length, 0), avg = day.reduce((x, se) => x + se.avg * se.reps.length, 0) / n;
+    const wrap = document.createElement('div'); wrap.style.cssText = 'border-bottom:1px solid var(--line);padding:6px 0';
+    const head = document.createElement('div'); head.style.cursor = 'pointer';
+    head.innerHTML = `<b>${k === today ? 'Oggi' : k}</b> · ${day.length} serie · ${n} rip · ${fmt(avg, 2)} m/s medi`;
+    const list = document.createElement('div'); list.style.display = di === 0 ? 'block' : 'none';
+    [...day].reverse().forEach((se, i) => {
+      const r = document.createElement('div'); r.style.cssText = 'padding:4px 0 4px 12px;cursor:pointer;color:var(--mut)';
+      r.textContent = `${i + 1}. ${timeOf(se.d)} · ${se.reps.length} rip · ${fmt(se.avg, 2)} m/s · calo ${fmt(se.loss, 0)}%`;
+      r.onclick = () => showSession(se, $('sum'));
+      list.appendChild(r);
+    });
+    const sh = document.createElement('button'); sh.textContent = 'Condividi giornata'; sh.style.cssText = 'min-height:36px;margin:4px 0 0 12px';
+    sh.onclick = async () => { const t = dayText(day); try { if (navigator.share) await navigator.share({ text: t }); else { await navigator.clipboard.writeText(t); $('last').textContent = 'Giornata copiata'; } } catch (e) {} };
+    list.appendChild(sh);
+    head.onclick = () => { list.style.display = list.style.display === 'none' ? 'block' : 'none'; };
+    wrap.append(head, list); box.appendChild(wrap);
+  });
+};
 
 $('go').onclick = () => { stop(); start(); };
 $('cam').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; $('cam').textContent = 'Camera: ' + (facing === 'user' ? 'frontale' : 'posteriore'); if (running) { stop(); start(); } };
@@ -274,4 +336,3 @@ $('view').onclick = () => { skeletonOnly = !skeletonOnly; v.style.visibility = s
 </script>
 </body>
 </html>
-
