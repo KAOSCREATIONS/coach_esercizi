@@ -224,6 +224,7 @@ function draw(p) {
   for (const [a, b] of LINES) {
     ctx.strokeStyle = (a % 2 === 1 || a === 11 && b === 13) ? '#FFD84D' : '#4DD2FF';
     if (a === 11 && b === 12 || a === 23 && b === 24) ctx.strokeStyle = '#E8EDF1';
+    if ((p[a].visibility ?? 1) < 0.3 || (p[b].visibility ?? 1) < 0.3) continue;
     ctx.beginPath(); ctx.moveTo(X(a), Y(a)); ctx.lineTo(X(b), Y(b)); ctx.stroke();
   }
   ctx.fillStyle = '#F0604D';
@@ -231,9 +232,14 @@ function draw(p) {
 }
 
 function sample(p) {
-  const W = c.width, H = c.height, m = (i, j) => (p[i].y + p[j].y) / 2 * H;
-  const vis = [0, 27, 28, 23, 24, 11, 12].every(i => (p[i].visibility ?? 1) > 0.5);
-  return { ok: vis, hipX: (p[23].x + p[24].x) / 2 * W, hipY: m(23, 24), shY: m(11, 12), noseY: p[0].y * H, ankY: m(27, 28) };
+  const W = c.width, H = c.height, V = i => p[i].visibility ?? 1, T = 0.4;
+  const hips = [23, 24].filter(i => V(i) > T), sh = [11, 12].filter(i => V(i) > T);
+  let an = [27, 28].filter(i => V(i) > T); if (!an.length) an = [29, 30, 31, 32].filter(i => V(i) > T);
+  if (V(0) <= T || !hips.length || !sh.length || !an.length) return { ok: false };
+  const avg = (ids, f) => ids.reduce((a, i) => a + f(i), 0) / ids.length;
+  // basta una gamba visibile (bulgaro: l'altra e' sulla panca); la caviglia a terra e' la piu' bassa
+  return { ok: true, hipX: avg(hips, i => p[i].x) * W, hipY: avg(hips, i => p[i].y) * H, shY: avg(sh, i => p[i].y) * H,
+    noseY: p[0].y * H, ankY: Math.max(...an.map(i => p[i].y)) * H };
 }
 
 function loop() {
