@@ -13,7 +13,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font-family:
 #stageWrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;background:#0c1013}
 #stage{position:relative;max-width:100%;max-height:100%;aspect-ratio:9/16;height:100%}
 video,canvas{position:absolute;inset:0;width:100%;height:100%}
-video{object-fit:fill}
+video{object-fit:contain}
 #hud{position:absolute;left:0;right:0;top:0;padding:max(12px,env(safe-area-inset-top)) 14px 0;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
 .chip{background:rgba(16,20,24,.78);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px}
 #count{position:absolute;left:16px;top:64px;pointer-events:none}
@@ -149,6 +149,7 @@ const MODELS = {
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), ctx = c.getContext('2d');
 let facing = 'user', skeletonOnly = false, stream = null, lm = null, coach = null, running = false, wake = null;
+let stage = '', delegate = '', errCount = 0, lastErr = '';
 let lastVideoTime = -1, fpsEma = 0, lastTick = 0, lastDetMs = 0;
 try { const h = localStorage.getItem('h'); if (h) $('h').value = h; } catch (e) {}
 
@@ -162,15 +163,25 @@ function fmt(x, d = 1) { return x.toFixed(d).replace('.', ','); }
 async function start() {
   $('go').disabled = true; say('Carico il modello...');
   try {
-    speak(' ');
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 720 }, height: { ideal: 1280 } }, audio: false });
+    stage = 'camera'; speak(' ');
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 960 }, height: { ideal: 720 } }, audio: false });
+    try { const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities && tr.getCapabilities();
+      if (cap && cap.zoom) await tr.applyConstraints({ advanced: [{ zoom: cap.zoom.min }] }); } catch (e) {}
     v.srcObject = stream; await v.play();
     c.width = v.videoWidth; c.height = v.videoHeight;
     $('stage').style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
+    stage = 'libreria'; say('Carico la libreria...');
     const fileset = await FilesetResolver.forVisionTasks(WASM);
-    const make = delegate => PoseLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: MODELS[$('model').value], delegate }, runningMode: 'VIDEO', numPoses: 1 });
-    try { lm = await make('GPU'); } catch (e) { lm = await make('CPU'); }
+    const make = d => PoseLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: MODELS[$('model').value], delegate: d }, runningMode: 'VIDEO', numPoses: 1 });
+    stage = 'modello (GPU)'; say('Carico il modello...'); delegate = 'GPU';
+    try { lm = await make('GPU'); lm.detectForVideo(v, performance.now()); }
+    catch (e) {
+      try { lm && lm.close(); } catch (_) {} lm = null;
+      stage = 'modello (CPU)'; delegate = 'CPU';
+      lm = await make('CPU'); lm.detectForVideo(v, performance.now());
+    }
+    stage = 'avvio';
     try { localStorage.setItem('h', $('h').value); } catch (e) {}
     try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     coach = new Coach(parseFloat($('h').value) || 167);
@@ -180,7 +191,7 @@ async function start() {
     running = true; loop();
   } catch (e) {
     $('go').disabled = false; say('');
-    $('last').textContent = 'Errore: ' + (e && e.message ? e.message : e) + '. Se parla di permessi o di origine non sicura, serve una pagina https.';
+    $('last').textContent = 'Errore (' + stage + '): ' + (e && e.message ? e.message : e);
   }
 }
 function stop() {
@@ -218,7 +229,7 @@ function loop() {
   if (v.currentTime === lastVideoTime) return;
   lastVideoTime = v.currentTime;
   const t0 = performance.now();
-  let res; try { res = lm.detectForVideo(v, t0); } catch (e) { return; }
+  let res; try { res = lm.detectForVideo(v, t0); errCount = 0; } catch (e) { lastErr = String(e && e.message || e); if (++errCount === 5) $('last').textContent = 'Errore rilevamento: ' + lastErr; return; }
   const now = performance.now(); lastDetMs = now - t0;
   if (lastTick) fpsEma = fpsEma ? 0.9 * fpsEma + 0.1 * (1000 / (now - lastTick)) : 1000 / (now - lastTick);
   lastTick = now;
@@ -239,7 +250,7 @@ function loop() {
   if (coach.phase === 'cal') { say(coach.progress > 0 ? 'Resta fermo...' : 'Mettiti di profilo, intero, dritto'); $('chipState').textContent = 'Calibrazione'; }
   else if (coach.phase === 'ready') { if (!coach.lostSince) say(''); $('chipState').textContent = coach.state === 'down' ? 'Discesa/fondo' : 'Pronto'; }
   $('chipFps').textContent = fmt(fpsEma, 0) + ' fps';
-  $('dbg').textContent = `rilevamento ${fmt(lastDetMs, 0)} ms | v. spalla ${fmt(coach.vUp, 2)} m/s | modello ${$('model').value}`;
+  $('dbg').textContent = `rilevamento ${fmt(lastDetMs, 0)} ms | v. spalla ${fmt(coach.vUp, 2)} m/s | modello ${$('model').value} (${delegate})`;
 }
 
 function endSet(reps) {
