@@ -24,7 +24,7 @@ video{object-fit:contain}
 #bar i{display:block;height:8px;border-radius:4px;background:var(--ok);width:0}
 #panel{background:var(--panel);border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:14px 16px max(14px,env(safe-area-inset-bottom))}
 #last{font-size:14px;min-height:20px}
-#dbg{font-size:12px;color:var(--mut);margin-top:4px;min-height:16px}
+#info{font-size:12px;color:var(--mut);margin-top:4px;min-height:16px}
 .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
 button,select,input{font:inherit;min-height:44px;border-radius:12px;border:1px solid var(--line);background:#101418;color:var(--tx);padding:0 14px}
 button.main{background:var(--ok);color:#0B1A10;font-weight:700;border:0;flex:1}
@@ -48,7 +48,7 @@ label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}
   <div id="panel">
     <div id="last">Premi "Avvia", poi mettiti di profilo, intero in inquadratura, e resta fermo 3 secondi.</div>
     <div id="sum"></div>
-    <div id="dbg"></div>
+    <div id="info"></div>
     <div class="row">
       <button class="main" id="go">Avvia</button>
       <button id="cam">Camera: frontale</button>
@@ -141,6 +141,7 @@ if (typeof module !== 'undefined') module.exports = { Coach };
 </script>
 
 <script type="module">
+globalThis.dbg = (...a) => { try { (globalThis.__dbg = globalThis.__dbg || []).push(a.join(' ')); globalThis.__dbg = globalThis.__dbg.slice(-3); } catch (e) {} };
 const VER = new URLSearchParams(location.search).get('v') || '0.10.21';
 const { PoseLandmarker, FilesetResolver } = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`);
 const WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/wasm`;
@@ -194,7 +195,7 @@ async function start() {
     running = true; loop();
   } catch (e) {
     $('go').disabled = false; say('');
-    $('last').textContent = 'Errore (' + stage + '): ' + (e && e.message ? e.message : e);
+    $('last').textContent = 'Errore (' + stage + '): ' + (e && e.message ? e.message : e) + ((globalThis.__dbg || []).length ? ' | ' + globalThis.__dbg.join(' / ') : '');
   }
 }
 function stop() {
@@ -253,7 +254,7 @@ function loop() {
   if (coach.phase === 'cal') { say(coach.progress > 0 ? 'Resta fermo...' : 'Mettiti di profilo, intero, dritto'); $('chipState').textContent = 'Calibrazione'; }
   else if (coach.phase === 'ready') { if (!coach.lostSince) say(''); $('chipState').textContent = coach.state === 'down' ? 'Discesa/fondo' : 'Pronto'; }
   $('chipFps').textContent = fmt(fpsEma, 0) + ' fps';
-  $('dbg').textContent = `rilevamento ${fmt(lastDetMs, 0)} ms | v. spalla ${fmt(coach.vUp, 2)} m/s | modello ${$('model').value} (${delegate}) v${VER}`;
+  $('info').textContent = `rilevamento ${fmt(lastDetMs, 0)} ms | v. spalla ${fmt(coach.vUp, 2)} m/s | modello ${$('model').value} (${delegate}) v${VER}`;
 }
 
 function endSet(reps) {
