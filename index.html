@@ -56,6 +56,7 @@ label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}
     </div>
     <div class="row">
       <label>Altezza cm <input type="number" id="h" value="167" min="120" max="230" inputmode="numeric"></label>
+      <label>Formato <select id="fmt"><option>4:3</option><option>16:9</option><option>9:16</option></select></label>
       <label>Modello <select id="model"><option value="lite">leggero</option><option value="full">preciso</option></select></label>
       <label><input type="checkbox" id="voice" checked style="min-height:0;width:20px;height:20px"> Voce</label>
     </div>
@@ -140,12 +141,14 @@ if (typeof module !== 'undefined') module.exports = { Coach };
 </script>
 
 <script type="module">
-import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs";
-const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
+const VER = new URLSearchParams(location.search).get('v') || '0.10.21';
+const { PoseLandmarker, FilesetResolver } = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`);
+const WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/wasm`;
 const MODELS = {
   lite: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
   full: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"
 };
+const FMT = { '4:3': { width: { ideal: 960 }, height: { ideal: 720 } }, '16:9': { width: { ideal: 1280 }, height: { ideal: 720 } }, '9:16': { width: { ideal: 720 }, height: { ideal: 1280 } } };
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), ctx = c.getContext('2d');
 let facing = 'user', skeletonOnly = false, stream = null, lm = null, coach = null, running = false, wake = null;
@@ -164,7 +167,7 @@ async function start() {
   $('go').disabled = true; say('Carico il modello...');
   try {
     stage = 'camera'; speak(' ');
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 960 }, height: { ideal: 720 } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, ...FMT[$('fmt').value] }, audio: false });
     try { const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities && tr.getCapabilities();
       if (cap && cap.zoom) await tr.applyConstraints({ advanced: [{ zoom: cap.zoom.min }] }); } catch (e) {}
     v.srcObject = stream; await v.play();
@@ -250,7 +253,7 @@ function loop() {
   if (coach.phase === 'cal') { say(coach.progress > 0 ? 'Resta fermo...' : 'Mettiti di profilo, intero, dritto'); $('chipState').textContent = 'Calibrazione'; }
   else if (coach.phase === 'ready') { if (!coach.lostSince) say(''); $('chipState').textContent = coach.state === 'down' ? 'Discesa/fondo' : 'Pronto'; }
   $('chipFps').textContent = fmt(fpsEma, 0) + ' fps';
-  $('dbg').textContent = `rilevamento ${fmt(lastDetMs, 0)} ms | v. spalla ${fmt(coach.vUp, 2)} m/s | modello ${$('model').value} (${delegate})`;
+  $('dbg').textContent = `rilevamento ${fmt(lastDetMs, 0)} ms | v. spalla ${fmt(coach.vUp, 2)} m/s | modello ${$('model').value} (${delegate}) v${VER}`;
 }
 
 function endSet(reps) {
@@ -270,4 +273,3 @@ $('view').onclick = () => { skeletonOnly = !skeletonOnly; v.style.visibility = s
 </script>
 </body>
 </html>
-
