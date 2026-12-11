@@ -30,7 +30,8 @@ button,select,input{font:inherit;min-height:44px;border-radius:12px;border:1px s
 button.main{background:var(--ok);color:#0B1A10;font-weight:700;border:0;flex:1}
 input[type=number]{width:78px}
 label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}
-#sum{display:none;font-size:13px;margin-top:8px;line-height:1.5}
+#sum,#histBox{display:none;position:fixed;inset:0;z-index:10;background:#1A2026;overflow:auto;padding:12px 16px max(14px,env(safe-area-inset-bottom));font-size:13px;line-height:1.5}
+#sum{z-index:11}
 </style>
 </head>
 <body>
@@ -48,21 +49,34 @@ label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}
   <div id="panel">
     <div id="last">Premi "Avvia", poi mettiti di profilo, intero in inquadratura, e resta fermo 3 secondi.</div>
     <div id="sum"></div>
-    <div id="histBox" style="display:none;font-size:13px;line-height:1.5;margin-top:8px"></div>
+    <div id="histBox"></div>
     <div id="info"></div>
-    <div class="row">
-      <button class="main" id="go">Avvia</button>
-      <button id="cam">Camera: frontale</button>
-      <button id="view">Vista: video</button>
-      <button id="stopSet">Termina serie</button>
-      <button id="hist">Storico</button>
+    <div class="row" style="margin-top:8px">
+      <label style="flex:1;font-size:13px">Esercizio
+        <select id="ex" style="flex:1;font-weight:700"><option>Squat</option><option>Affondi</option><option>Bulgaro</option><option>Stacco</option><option>Dip</option></select></label>
     </div>
     <div class="row">
-      <label>Altezza cm <input type="number" id="h" value="167" min="120" max="230" inputmode="numeric"></label>
-      <label>Esercizio <select id="ex"><option>Squat</option><option>Affondi</option><option>Bulgaro</option><option>Stacco</option><option>Dip</option></select></label>
-      <label>Formato <select id="fmt"><option>4:3</option><option>16:9</option><option>9:16</option></select></label>
-      <label>Modello <select id="model"><option value="lite">leggero</option><option value="full">preciso</option></select></label>
-      <label><input type="checkbox" id="voice" checked style="min-height:0;width:20px;height:20px"> Voce</label>
+      <button class="main" id="go">Avvia</button>
+      <button id="stopSet" style="flex:1">Termina serie</button>
+    </div>
+    <div class="row">
+      <button id="hist" style="flex:1">Storico</button>
+      <button id="cfgBtn" style="flex:1">Impostazioni</button>
+    </div>
+    <div id="cfgBox" style="display:none;margin-top:6px">
+      <div class="row">
+        <button id="cam">Camera: frontale</button>
+        <button id="view">Vista: video</button>
+      </div>
+      <div class="row">
+        <label>Altezza cm <input type="number" id="h" value="167" min="120" max="230" inputmode="numeric"></label>
+        <label>Formato <select id="fmt"><option>4:3</option><option>16:9</option><option>9:16</option></select></label>
+        <label>Modello <select id="model"><option value="lite">leggero</option><option value="full">preciso</option></select></label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="voice" checked style="min-height:0;width:20px;height:20px"> Voce (conta le rip)</label>
+        <label><input type="checkbox" id="alerts" checked style="min-height:0;width:20px;height:20px"> Avvisi vocali sugli errori</label>
+      </div>
     </div>
   </div>
 </div>
@@ -188,8 +202,8 @@ const EXCFG = {
     k0: 'd', kpi: ['Profondita media', rs => fmt(mean(rs.map(r => r.d)), 0) + ' cm'],
     cols: [{ h: 'Prof. cm', v: r => fmt(r.d, 0), ck: 'd' }, { h: 'Ginocchio', v: r => fmt(r.k, 0) + '°' }, { h: 'Busto', v: r => fmt(r.t, 0) + '°' }, { h: 'Bil.-piede cm', v: r => fmt(r.b, 0), ck: 'b' }],
     checks: [
-      { key: 'd', label: "Profondita'", unit: 'cm', ok: [0, null], bo: [-5, null], fix: "Scendi di piu': porta l'anca almeno all'altezza del ginocchio (ora {obs})." },
-      { key: 'b', label: 'Bilanciere sul centro del piede', unit: 'cm', ok: [null, 10], bo: [null, 15], fix: 'Tieni il bilanciere sulla verticale del centro del piede (scarto {obs}).' }
+      { key: 'd', al: 'Piu giu', label: "Profondita'", unit: 'cm', ok: [0, null], bo: [-5, null], fix: "Scendi di piu': porta l'anca almeno all'altezza del ginocchio (ora {obs})." },
+      { key: 'b', al: 'Bilanciere sul piede', label: 'Bilanciere sul centro del piede', unit: 'cm', ok: [null, 10], bo: [null, 15], fix: 'Tieni il bilanciere sulla verticale del centro del piede (scarto {obs}).' }
     ],
     setChecks: [
       { key: 'loss', label: 'Perdita di velocita', unit: '%', dec: 0, ok: [null, 20], bo: [null, 30], fix: 'La velocita cala del {obs} nella serie: riduci carico o ripetizioni.' },
@@ -200,7 +214,7 @@ const EXCFG = {
     k0: 'a', kpi: ['Gomito medio', rs => fmt(mean(rs.map(r => r.a)), 0) + '°'],
     cols: [{ h: 'Gomito', v: r => fmt(r.a, 0) + '°', ck: 'a' }, { h: 'Busto', v: r => fmt(r.t, 0) + '°' }, { h: 'Disc. cm', v: r => fmt(r.x, 0) }],
     checks: [
-      { key: 'a', label: 'Profondita (angolo del gomito)', unit: '°', dec: 0, ok: [null, 95], bo: [null, 110], fix: 'Scendi di piu: spalle all altezza dei gomiti, gomito intorno a 90 gradi (ora {obs}).' }
+      { key: 'a', al: 'Piu giu', label: 'Profondita (angolo del gomito)', unit: '°', dec: 0, ok: [null, 95], bo: [null, 110], fix: 'Scendi di piu: spalle all altezza dei gomiti, gomito intorno a 90 gradi (ora {obs}).' }
     ],
     setChecks: [
       { key: 'loss', label: 'Perdita di velocita', unit: '%', dec: 0, ok: [null, 20], bo: [null, 30], fix: 'La velocita cala del {obs} nella serie: riduci carico o ripetizioni.' },
@@ -256,11 +270,18 @@ let facing = 'user', skeletonOnly = false, stream = null, lm = null, coach = nul
 let stage = '', delegate = '', errCount = 0, lastErr = '';
 let lastVideoTime = -1, fpsEma = 0, lastTick = 0, lastDetMs = 0;
 try { const h = localStorage.getItem('h'); if (h) $('h').value = h; const x = localStorage.getItem('ex'); if (x) $('ex').value = x; } catch (e) {}
-$('ex').onchange = () => { try { localStorage.setItem('ex', $('ex').value); } catch (e) {} if (running) { stop(); start(); } };
+$('ex').onchange = () => { try { localStorage.setItem('ex', $('ex').value); } catch (e) {} if (running && coach) { coach = new Coach(parseFloat($('h').value) || 167, $('ex').value === 'Dip' ? 'dip' : 'squat'); $('n').textContent = '0'; } };
 
 function speak(txt) {
   if (!$('voice').checked || !('speechSynthesis' in window)) return;
   try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(txt); u.lang = 'it-IT'; u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {}
+}
+function repSpeech(r) {
+  const cfg = EXCFG[$('ex').value];
+  if (!cfg || !$('alerts').checked || r.depth === undefined && r.elbow === undefined) return String(r.n);
+  const o = { d: r.depth, b: r.bar, a: r.elbow };
+  const bad = cfg.checks.find(c => o[c.key] !== undefined && statOf(c, o[c.key]) === 'err');
+  return bad ? `${r.n}. ${bad.al}` : String(r.n);
 }
 function say(t) { $('msg').textContent = t || ''; }
 function fmt(x, d = 1) { return x.toFixed(d).replace('.', ','); }
@@ -352,7 +373,7 @@ function loop() {
   for (const e of ev) {
     if (e.type === 'ready') { speak('Pronto, puoi partire'); }
     if (e.type === 'rep') {
-      $('n').textContent = e.rep.n; speak(String(e.rep.n));
+      $('n').textContent = e.rep.n; speak(repSpeech(e.rep));
       $('last').textContent = `Rip ${e.rep.n}: discesa ${fmt(e.rep.tEcc)} s, salita ${fmt(e.rep.tCon)} s, velocita' ${fmt(e.rep.mcv, 2)} m/s, anca scesa di ${fmt(e.rep.dropCm, 0)} cm`;
     }
     if (e.type === 'end') endSet(e.reps);
@@ -413,7 +434,12 @@ function showBasic(se, el) {
 }
 const COL = { ok: 'var(--ok)', bo: 'var(--warn)', err: 'var(--bad)' }, COLHEX = { ok: '#7CE08A', bo: '#F2B84B', err: '#F0604D' };
 function detailed(se) { const cfg = EXCFG[se.ex || 'Squat']; return !!cfg && se.reps.length > 0 && se.reps.every(r => r[cfg.k0] !== undefined); }
-function showSession(se, el) { if (detailed(se)) showReport(se, el); else showBasic(se, el); }
+function addClose(el) {
+  el.insertAdjacentHTML('afterbegin', '<div style="position:sticky;top:-12px;background:#1A2026;padding:4px 0 8px"><button data-close>Chiudi</button></div>');
+  el.querySelector('[data-close]').onclick = () => { el.style.display = 'none'; };
+  el.scrollTop = 0;
+}
+function showSession(se, el) { if (detailed(se)) showReport(se, el); else showBasic(se, el); addClose(el); }
 function chartSvg(se) {
   if (!se.ch || se.ch.length < 5) return '';
   const mx = Math.max(...se.ch, 1), n = se.ch.length, X = i => 4 + i * 292 / (n - 1), Y = h => 6 + (1 - h / mx) * 66;
@@ -472,9 +498,20 @@ function endSet(reps) {
   speak(`Serie conclusa. ${reps.length} ripetizioni. Calo di velocita' ${Math.round(st.loss)} per cento.`);
   $('histBox').style.display = 'none';
   showSession(se, $('sum'));
-  say('Serie conclusa. "Ricomincia" per una nuova serie.');
+  say('Serie conclusa.');
+  setTimeout(rearm, 15000);
 }
-$('stopSet').onclick = () => { if (coach && coach.reps.length && coach.phase !== 'done') { coach.phase = 'done'; endSet(coach.reps); } };
+// dopo 15 s dalla fine il coach si riarma da solo: camera e modello restano accesi, basta stare fermo 3 s
+function rearm() {
+  if (!running || !coach || coach.phase !== 'done') return;
+  coach = new Coach(parseFloat($('h').value) || 167, $('ex').value === 'Dip' ? 'dip' : 'squat');
+  $('n').textContent = '0'; $('last').textContent = 'Pronto per la prossima serie: resta fermo 3 secondi.';
+  speak('Pronto per la prossima serie');
+}
+$('stopSet').onclick = () => {
+  if (coach && coach.reps.length && coach.phase !== 'done') { coach.phase = 'done'; endSet(coach.reps); }
+  else $('last').textContent = !coach ? 'Premi Avvia prima.' : coach.phase === 'done' ? 'La serie e gia conclusa: vedi lo storico.' : 'Nessuna ripetizione contata: niente da chiudere.';
+};
 function dayKey(ts) { return new Date(ts).toLocaleDateString('it-IT'); }
 function timeOf(ts) { return new Date(ts).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); }
 function dayRows(day) {
@@ -486,7 +523,7 @@ $('hist').onclick = () => {
   const box = $('histBox'), a = loadHist();
   if (box.style.display === 'block') { box.style.display = 'none'; return; }
   $('sum').style.display = 'none'; box.style.display = 'block';
-  if (!a.length) { box.textContent = 'Nessuna serie salvata (si salvano su questo telefono).'; return; }
+  if (!a.length) { box.textContent = 'Nessuna serie salvata (si salvano su questo telefono).'; addClose(box); return; }
   const days = new Map();
   a.forEach(se => { const k = dayKey(se.d); if (!days.has(k)) days.set(k, []); days.get(k).push(se); });
   const today = dayKey(Date.now());
@@ -507,11 +544,15 @@ $('hist').onclick = () => {
     body.append(t, sh); head.onclick = () => { body.style.display = body.style.display === 'none' ? 'block' : 'none'; };
     wrap.append(head, body); box.appendChild(wrap);
   });
+  addClose(box);
 };
 
+$('cfgBtn').onclick = () => { const b = $('cfgBox'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; };
 $('go').onclick = () => { stop(); start(); };
 $('cam').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; $('cam').textContent = 'Camera: ' + (facing === 'user' ? 'frontale' : 'posteriore'); if (running) { stop(); start(); } };
 $('view').onclick = () => { skeletonOnly = !skeletonOnly; v.style.visibility = skeletonOnly ? 'hidden' : 'visible'; $('view').textContent = 'Vista: ' + (skeletonOnly ? 'solo scheletro' : 'video'); };
+// avvio automatico all'apertura: se il permesso camera e' gia concesso parte da solo (la voce parte dopo il primo tocco sulla pagina)
+(async () => { try { const p = await navigator.permissions.query({ name: 'camera' }); if (p.state === 'granted') start(); } catch (e) {} })();
 </script>
 </body>
 </html>
