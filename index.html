@@ -76,7 +76,7 @@ class Coach {
     else { this.phase = 'ready'; }
     this.reps = []; this.state = 'up'; this.hipS = null; this.shS = null; this.vUp = 0;
     this.tLastTop = null; this.tStart = null; this.max = 0; this.tBottom = null; this.shBottom = null;
-    this.tLastRepEnd = null; this.lostSince = null; this.prevT = null;
+    this.tLastRepEnd = null; this.lostSince = null; this.prevT = null; this.snap = null; this.vPeak = 0; this.trace = [];
   }
   static med(a) { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; }
   // s: {ok, hipX, hipY, shY, noseY, ankY} in pixel; ritorna lista di eventi
@@ -100,26 +100,41 @@ class Coach {
     }
     this.prevT = t;
     if (this.phase === 'done') return ev;
+    if (this.trace.length < 30000) this.trace.push([t, this.shS]);
     const drop = this.hipS - this.base, B = this.bodyPx;
     const downThr = 0.09 * B, upThr = 0.035 * B, minRep = 0.11 * B;
     if (this.state === 'up') {
       if (drop < upThr) this.tLastTop = t;
-      if (drop > downThr) { this.state = 'down'; this.tStart = this.tLastTop ?? t; this.max = 0; this.tBottom = t; this.shBottom = this.shS; }
+      if (drop > downThr) { this.state = 'down'; this.tStart = this.tLastTop ?? t; this.max = 0; this.tBottom = t; this.shBottom = this.shS; this.snap = s.pts || null; this.vPeak = 0; }
     }
     if (this.state === 'down') {
-      if (drop > this.max) { this.max = drop; this.tBottom = t; this.shBottom = this.shS; }
+      if (drop > this.max) { this.max = drop; this.tBottom = t; this.shBottom = this.shS; this.snap = s.pts || this.snap; this.vPeak = 0; }
+      else this.vPeak = Math.max(this.vPeak, this.vUp);
       if (drop < upThr) {
         this.state = 'up';
         if (this.max > minRep) {
           const tCon = Math.max(t - this.tBottom, 0.05);
           const rep = { n: this.reps.length + 1, tEcc: this.tBottom - this.tStart, tCon,
-            mcv: (this.shBottom - this.shS) * this.cm / 100 / tCon, dropCm: this.max * this.cm };
+            mcv: (this.shBottom - this.shS) * this.cm / 100 / tCon, dropCm: this.max * this.cm,
+            pcv: this.vPeak, t0: this.tStart, tb: this.tBottom, t1: t, ...(this.snap ? Coach.metrics(this.snap, this.cm) : {}) };
           this.reps.push(rep); this.tLastRepEnd = t; ev.push({ type: 'rep', rep });
         }
         this.tLastTop = t;
       }
     }
     return ev;
+  }
+  // misure al punto piu' basso, dal lato con i punti piu' visibili (pts: 33 punti in pixel con .v = visibilita')
+  static metrics(pts, cm) {
+    const L = { sh: 11, hip: 23, knee: 25, ank: 27, heel: 29, toe: 31 }, R = { sh: 12, hip: 24, knee: 26, ank: 28, heel: 30, toe: 32 };
+    const vis = S => Object.values(S).reduce((a, i) => a + pts[i].v, 0) / 6;
+    const S = vis(L) >= vis(R) ? L : R, P = k => pts[S[k]];
+    const ang = (a, b, c) => { const x1 = a.x - b.x, y1 = a.y - b.y, x2 = c.x - b.x, y2 = c.y - b.y;
+      return Math.acos(Math.max(-1, Math.min(1, (x1 * x2 + y1 * y2) / (Math.hypot(x1, y1) * Math.hypot(x2, y2) + 1e-9)))) * 180 / Math.PI; };
+    const sh = P('sh'), hip = P('hip'), knee = P('knee'), ank = P('ank'), heel = P('heel'), toe = P('toe');
+    return { depth: (hip.y - knee.y) * cm, knee: ang(hip, knee, ank), hipDeg: ang(sh, hip, knee),
+      trunk: Math.atan2(Math.abs(sh.x - hip.x), Math.abs(sh.y - hip.y) + 1e-9) * 180 / Math.PI,
+      bar: Math.abs(sh.x - (heel.x + toe.x) / 2) * cm };
   }
   _calibrate(t, s, ev) {
     this.buf.push({ t, ...s });
@@ -145,7 +160,58 @@ class Coach {
     return ev;
   }
 }
-if (typeof module !== 'undefined') module.exports = { Coach };
+
+
+function mean(a) { return a.reduce((x, y) => x + y, 0) / a.length; }
+function medOf(a) { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; }
+function lossOf(vs) {
+  const k = Math.min(3, Math.floor(vs.length / 2)); if (k < 1) return 0;
+  const f = mean(vs.slice(0, k)), l = mean(vs.slice(-k));
+  return f > 0 ? Math.max((f - l) / f * 100, 0) : 0;
+}
+// Soglie: profondita' e bilanciere/piede giudicati; busto e tempi solo misura (da tarare sui tuoi dati). Bilanciere alto.
+const EXCFG = {
+  Squat: {
+    checks: [
+      { key: 'd', label: "Profondita'", unit: 'cm', ok: [0, null], bo: [-5, null], fix: "Scendi di piu': porta l'anca almeno all'altezza del ginocchio (ora {obs})." },
+      { key: 'b', label: 'Bilanciere sul centro del piede', unit: 'cm', ok: [null, 10], bo: [null, 15], fix: 'Tieni il bilanciere sulla verticale del centro del piede (scarto {obs}).' }
+    ],
+    setChecks: [
+      { key: 'loss', label: 'Perdita di velocita', unit: '%', dec: 0, ok: [null, 20], bo: [null, 30], fix: 'La velocita cala del {obs} nella serie: riduci carico o ripetizioni.' },
+      { key: 'drange', label: 'Regolarita della profondita', unit: 'cm', ok: [null, 5], bo: [null, 10], fix: 'Profondita irregolare tra le rip ({obs}): usa un riferimento (panca o cassetto).' }
+    ]
+  }
+};
+function inR(v, r) { return (r[0] == null || v >= r[0]) && (r[1] == null || v <= r[1]); }
+function statOf(c, v) { return inR(v, c.ok) ? 'ok' : (c.bo && inR(v, c.bo) ? 'bo' : 'err'); }
+function scoreOf(cfg, r) { let e = 0, b = 0; for (const c of cfg.checks) { const s = statOf(c, r[c.key]); if (s === 'err') e++; else if (s === 'bo') b++; } return Math.max(0, 100 - 15 * e - 6 * b); }
+function setMetrics(reps) { const ds = reps.map(r => r.d); return { loss: lossOf(reps.map(r => r.v)), drange: Math.max(...ds) - Math.min(...ds) }; }
+function obsOf(vals, c) {
+  const f = x => x.toFixed(c.dec ?? 1).replace('.', ','), lo = Math.min(...vals), hi = Math.max(...vals);
+  return (f(lo) === f(hi) ? f(lo) : f(lo) + '-' + f(hi)) + ' ' + c.unit;
+}
+function findingsOf(cfg, reps) {
+  const out = [], sm = setMetrics(reps);
+  for (const c of cfg.checks) {
+    const bad = reps.map(r => [statOf(c, r[c.key]), r[c.key]]).filter(x => x[0] !== 'ok'); if (!bad.length) continue;
+    const ne = bad.filter(x => x[0] === 'err').length;
+    out.push({ sev: ne ? 'err' : 'bo', n: bad.length, ne, label: c.label, fix: c.fix.replace('{obs}', obsOf(bad.map(x => x[1]), c)), w: 2 * ne + bad.length - ne });
+  }
+  for (const c of cfg.setChecks) {
+    const s = statOf(c, sm[c.key]); if (s === 'ok') continue;
+    out.push({ sev: s, n: reps.length, ne: s === 'err' ? reps.length : 0, label: c.label, fix: c.fix.replace('{obs}', obsOf([sm[c.key]], c)), w: (s === 'err' ? 2 : 1) * reps.length });
+  }
+  return out.sort((a, b) => b.w - a.w);
+}
+function verdictOf(cfg, reps, fs) {
+  const avg = mean(reps.map(r => scoreOf(cfg, r))), errs = fs.filter(f => f.sev === 'err'), bo = fs.filter(f => f.sev === 'bo');
+  if (!fs.length) return `Punteggio medio ${avg.toFixed(0)}/100. Tecnica solida e ripetibile: nessun controllo fuori soglia.`;
+  let t = `Punteggio medio ${avg.toFixed(0)}/100. `;
+  if (errs.length) { t += `Errore principale: ${errs[0].label.toLowerCase()} (in ${errs[0].ne} rip su ${reps.length}). `; if (errs.length > 1) t += `Altri errori: ${errs.slice(1).map(x => x.label.toLowerCase()).join(', ')}. `; }
+  if (bo.length) t += `Borderline: ${bo.map(x => x.label.toLowerCase()).join(', ')}.`;
+  return t.trim();
+}
+if (typeof module !== 'undefined') module.exports = { Coach, EXCFG, scoreOf, findingsOf, verdictOf, setMetrics, lossOf };
 </script>
 
 <script type="module">
@@ -239,7 +305,8 @@ function sample(p) {
   const avg = (ids, f) => ids.reduce((a, i) => a + f(i), 0) / ids.length;
   // basta una gamba visibile (bulgaro: l'altra e' sulla panca); la caviglia a terra e' la piu' bassa
   return { ok: true, hipX: avg(hips, i => p[i].x) * W, hipY: avg(hips, i => p[i].y) * H, shY: avg(sh, i => p[i].y) * H,
-    noseY: p[0].y * H, ankY: Math.max(...an.map(i => p[i].y)) * H };
+    noseY: p[0].y * H, ankY: Math.max(...an.map(i => p[i].y)) * H,
+    pts: p.map(q => ({ x: q.x * W, y: q.y * H, v: q.visibility ?? 1 })) };
 }
 
 function loop() {
@@ -273,26 +340,27 @@ function loop() {
 }
 
 function loadHist() { try { return JSON.parse(localStorage.getItem('sessions') || '[]'); } catch (e) { return []; } }
-function mean(a) { return a.reduce((x, y) => x + y, 0) / a.length; }
-function lossOf(vs) {
-  const k = Math.min(3, Math.floor(vs.length / 2)); if (k < 1) return 0;
-  const f = mean(vs.slice(0, k)), l = mean(vs.slice(-k));
-  return f > 0 ? Math.max((f - l) / f * 100, 0) : 0;
-}
-function medOf(a) { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; }
 function statsOf(reps) { const vs = reps.map(r => r.mcv); return { avg: mean(vs), loss: lossOf(vs) }; }
 function seStats(se) { const vs = se.reps.map(r => r.v); return { avg: mean(vs), loss: lossOf(vs), med: medOf(vs) }; }
-function drawTable(title, head, rows) {
-  const W = 1000, rh = 60, pad = 30, y0 = pad + 70, H = y0 + rh * (rows.length + 1) + pad;
+function wrapLines(text, font, maxW) {
+  const g = document.createElement('canvas').getContext('2d'); g.font = font; const out = []; let cur = '';
+  for (const w of text.split(' ')) { const t = cur ? cur + ' ' + w : w; if (g.measureText(t).width > maxW && cur) { out.push(cur); cur = w; } else cur = t; }
+  if (cur) out.push(cur); return out;
+}
+function drawTable(title, head, rows, note) {
+  const W = 1000, rh = 60, pad = 30, F = '26px system-ui,sans-serif';
+  const lines = note ? wrapLines(note, F, W - 2 * pad) : [];
+  const y0 = pad + 70 + lines.length * 36 + (lines.length ? 12 : 0), H = y0 + rh * (rows.length + 1) + pad;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
   g.fillStyle = '#101418'; g.fillRect(0, 0, W, H);
   g.textAlign = 'left'; g.fillStyle = '#E8EDF1'; g.font = 'bold 34px system-ui,sans-serif'; g.fillText(title, pad, pad + 36);
-  const cw = (W - 2 * pad) / head.length; g.font = '26px system-ui,sans-serif';
+  g.font = F; g.fillStyle = '#A3AFBA'; lines.forEach((l, i) => g.fillText(l, pad, pad + 84 + i * 36));
+  const cw = (W - 2 * pad) / head.length;
   const put = (t, i, y) => { g.textAlign = i ? 'right' : 'left'; g.fillText(t, i ? pad + cw * (i + 1) : pad, y); };
   g.fillStyle = '#A3AFBA'; head.forEach((h, i) => put(h, i, y0 + 40));
   rows.forEach((r, j) => { const y = y0 + rh * (j + 1);
     g.strokeStyle = '#2A333B'; g.beginPath(); g.moveTo(pad, y); g.lineTo(W - pad, y); g.stroke();
-    g.fillStyle = r.warn ? '#F2B84B' : '#E8EDF1'; r.forEach((c, i) => put(String(c), i, y + 40)); });
+    r.forEach((c, i) => { g.fillStyle = (r.cols && r.cols[i]) || (r.warn ? '#F2B84B' : '#E8EDF1'); put(String(c), i, y + 40); }); });
   return cv;
 }
 async function shareCanvas(cv, name) {
@@ -301,7 +369,7 @@ async function shareCanvas(cv, name) {
   catch (e) { if (e && e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '.png'; a.click();
 }
-function showSession(se, el) {
+function showBasic(se, el) {
   const st = seStats(se), ex = se.ex || 'Squat';
   const isBad = r => Math.abs(r.v - st.med) > 0.4 * st.med;
   el.style.display = 'block';
@@ -316,10 +384,62 @@ function showSession(se, el) {
     shareCanvas(drawTable(`${ex} ${dayKey(se.d)} ${timeOf(se.d)} - ${se.reps.length} rip, ${fmt(st.avg, 2)} m/s, calo ${fmt(st.loss, 0)}%`, ['Rip', "Giu' s", 'Su s', 'm/s', 'Anca cm'], rows), 'serie-' + se.d);
   };
 }
+const COL = { ok: 'var(--ok)', bo: 'var(--warn)', err: 'var(--bad)' }, COLHEX = { ok: '#7CE08A', bo: '#F2B84B', err: '#F0604D' };
+function detailed(se) { return (se.ex || 'Squat') === 'Squat' && se.reps.length && se.reps.every(r => r.d !== undefined); }
+function showSession(se, el) { if (detailed(se)) showSquat(se, el); else showBasic(se, el); }
+function chartSvg(se) {
+  if (!se.ch || se.ch.length < 5) return '';
+  const mx = Math.max(...se.ch, 1), n = se.ch.length, X = i => 4 + i * 292 / (n - 1), Y = h => 6 + (1 - h / mx) * 66;
+  return `<svg viewBox="0 0 300 80" style="width:100%;height:auto;margin-top:8px;background:#101418;border-radius:10px">` +
+    `<polyline fill="none" stroke="#4DD2FF" stroke-width="1.6" points="${se.ch.map((h, i) => X(i).toFixed(1) + ',' + Y(h).toFixed(1)).join(' ')}"/>` +
+    (se.rb || []).map(i => `<circle cx="${X(i).toFixed(1)}" cy="${Y(se.ch[Math.min(i, n - 1)]).toFixed(1)}" r="2.6" fill="#F0604D"/>`).join('') +
+    `<text x="6" y="78" fill="#A3AFBA" font-size="7">altezza della spalla nella serie (cm) - punti rossi = punto piu' basso</text></svg>`;
+}
+function showSquat(se, el) {
+  const cfg = EXCFG.Squat, reps = se.reps, st = seStats(se), fs = findingsOf(cfg, reps), sm = setMetrics(reps);
+  const avgScore = mean(reps.map(r => scoreOf(cfg, r))), sc = avgScore >= 85 ? 'ok' : avgScore >= 65 ? 'bo' : 'err';
+  const cD = cfg.checks[0], cB = cfg.checks[1], cL = cfg.setChecks[0];
+  const bad = r => Math.abs(r.v - st.med) > 0.4 * st.med;
+  const verdict = verdictOf(cfg, reps, fs);
+  const kpi = (lab, val, color) => `<div style="flex:1;background:#101418;border-radius:10px;padding:8px;text-align:center"><div style="color:var(--mut);font-size:11px">${lab}</div><div style="font-size:18px;font-weight:700;${color ? 'color:' + color : ''}">${val}</div></div>`;
+  el.style.display = 'block';
+  el.innerHTML =
+    `<div style="display:flex;justify-content:space-between;align-items:center"><b>Squat · ${timeOf(se.d)} · ${reps.length} rip</b><span style="font-weight:800;color:${COL[sc]}">${avgScore.toFixed(0)}/100</span></div>` +
+    `<div style="margin-top:6px">${verdict}</div>` +
+    `<div style="display:flex;gap:6px;margin-top:8px">${kpi('Velocita media', fmt(st.avg, 2) + ' m/s')}${kpi('Calo velocita', fmt(sm.loss, 0) + '%', COL[statOf(cL, sm.loss)])}${kpi('Profondita media', fmt(mean(reps.map(r => r.d)), 0) + ' cm')}</div>` +
+    chartSvg(se) +
+    `<div style="overflow-x:auto;margin-top:8px"><table style="width:100%;border-collapse:collapse;font-size:12px;text-align:right;white-space:nowrap"><tr style="color:var(--mut)"><td style="text-align:left">Rip</td><td>Punt.</td><td>Prof. cm</td><td>Ginocchio</td><td>Busto</td><td>Bil.-piede cm</td><td>Giu/Su s</td><td>m/s</td></tr>` +
+    reps.map(r => { const sc2 = scoreOf(cfg, r);
+      return `<tr style="border-top:1px solid var(--line)"><td style="text-align:left">${r.n}</td><td style="color:${COL[sc2 >= 85 ? 'ok' : sc2 >= 65 ? 'bo' : 'err']}">${sc2}</td>` +
+        `<td style="color:${COL[statOf(cD, r.d)]}">${fmt(r.d, 0)}</td><td>${fmt(r.k, 0)}°</td><td>${fmt(r.t, 0)}°</td><td style="color:${COL[statOf(cB, r.b)]}">${fmt(r.b, 0)}</td>` +
+        `<td>${fmt(r.e)}/${fmt(r.c)}</td><td${bad(r) ? ' style="color:var(--warn)"' : ''}>${fmt(r.v, 2)}${bad(r) ? ' ?' : ''}</td></tr>`; }).join('') + `</table></div>` +
+    `<div style="margin-top:10px"><b>Prossima seduta</b></div>` +
+    (fs.length ? fs.slice(0, 3).map((f, i) => `<div style="margin-top:4px"><span style="color:${COL[f.sev]}">${i + 1}.</span> ${f.fix}</div>`).join('') : `<div style="margin-top:4px">Nessuna correzione: ripeti questa tecnica.</div>`) +
+    `<div style="color:var(--mut);margin-top:8px;font-size:11px">Misure da una sola camera di profilo: profondita e angoli sono stime (qualche cm o grado di errore). Busto e tempi sono solo misura, senza giudizio. ? = velocita molto diversa dalle altre, misura incerta.</div>` +
+    `<div class="row"><button data-share>Condividi tabella</button></div>`;
+  el.querySelector('[data-share]').onclick = () => {
+    const rows = reps.map(r => { const sc2 = scoreOf(cfg, r);
+      const a = [r.n, sc2, fmt(r.d, 0), fmt(r.k, 0) + '°', fmt(r.t, 0) + '°', fmt(r.b, 0), fmt(r.v, 2) + (bad(r) ? ' ?' : '')];
+      a.cols = [null, COLHEX[sc2 >= 85 ? 'ok' : sc2 >= 65 ? 'bo' : 'err'], COLHEX[statOf(cD, r.d)], null, null, COLHEX[statOf(cB, r.b)], bad(r) ? '#F2B84B' : null]; return a; });
+    shareCanvas(drawTable(`Squat ${dayKey(se.d)} ${timeOf(se.d)} - ${reps.length} rip, ${avgScore.toFixed(0)}/100`, ['Rip', 'Punt.', 'Prof cm', 'Ginocchio', 'Busto', 'Bil cm', 'm/s'], rows,
+      verdict + (fs.length ? ' Da correggere: ' + fs.slice(0, 3).map(f => f.fix).join(' ') : '')), 'serie-' + se.d);
+  };
+}
+function makeChart(coach, reps) {
+  const t0 = reps[0].t0 - 1, t1 = reps[reps.length - 1].t1 + 1, tr = coach.trace.filter(q => q[0] >= t0 && q[0] <= t1);
+  if (tr.length < 10) return {};
+  const maxY = Math.max(...tr.map(q => q[1])), N = 100, dt = (t1 - t0) / (N - 1), ch = []; let j = 0;
+  for (let i = 0; i < N; i++) { const t = t0 + i * dt; while (j < tr.length - 1 && tr[j + 1][0] <= t) j++; ch.push(Math.round((maxY - tr[j][1]) * coach.cm)); }
+  return { ch, rb: reps.map(r => Math.max(0, Math.min(N - 1, Math.round((r.tb - t0) / dt)))) };
+}
 function endSet(reps) {
   const st = statsOf(reps);
   const se = { d: Date.now(), ex: $('ex').value, avg: st.avg, loss: st.loss, h: parseFloat($('h').value) || 167,
-    reps: reps.map(r => ({ n: r.n, e: +r.tEcc.toFixed(2), c: +r.tCon.toFixed(2), v: +r.mcv.toFixed(2), x: +r.dropCm.toFixed(0) })) };
+    reps: reps.map(r => { const o = { n: r.n, e: +r.tEcc.toFixed(2), c: +r.tCon.toFixed(2), v: +r.mcv.toFixed(2), x: +r.dropCm.toFixed(0), p: +(r.pcv || 0).toFixed(2) };
+      if (r.depth !== undefined) Object.assign(o, { d: +r.depth.toFixed(1), k: +r.knee.toFixed(0), h: +r.hipDeg.toFixed(0), t: +r.trunk.toFixed(0), b: +r.bar.toFixed(1) });
+      return o; }) };
+  try { Object.assign(se, makeChart(coach, reps)); } catch (e) {}
+  if (detailed(se)) se.score = +mean(se.reps.map(r => scoreOf(EXCFG.Squat, r))).toFixed(0);
   const a = loadHist(); a.unshift(se);
   try { localStorage.setItem('sessions', JSON.stringify(a.slice(0, 500))); } catch (e) {}
   speak(`Serie conclusa. ${reps.length} ripetizioni. Calo di velocita' ${Math.round(st.loss)} per cento.`);
@@ -332,9 +452,9 @@ function dayKey(ts) { return new Date(ts).toLocaleDateString('it-IT'); }
 function timeOf(ts) { return new Date(ts).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); }
 function dayRows(day) {
   return [...day].reverse().map(se => { const st = seStats(se);
-    return [timeOf(se.d), se.ex || 'Squat', se.reps.length, fmt(st.avg, 2), fmt(st.loss, 0) + '%', fmt(mean(se.reps.map(r => r.x)), 0)]; });
+    return [timeOf(se.d), se.ex || 'Squat', se.reps.length, fmt(st.avg, 2), fmt(st.loss, 0) + '%', detailed(se) ? Math.round(mean(se.reps.map(r => scoreOf(EXCFG.Squat, r)))) : '-']; });
 }
-const DAYHEAD = ['Ora', 'Esercizio', 'Rip', 'm/s', 'Calo', 'Anca cm'];
+const DAYHEAD = ['Ora', 'Esercizio', 'Rip', 'm/s', 'Calo', 'Punt.'];
 $('hist').onclick = () => {
   const box = $('histBox'), a = loadHist();
   if (box.style.display === 'block') { box.style.display = 'none'; return; }
