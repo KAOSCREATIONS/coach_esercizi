@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<title>Coach bilanciere</title>
+<style>
+:root{--bg:#101418;--panel:#1A2026;--line:#2A333B;--tx:#E8EDF1;--mut:#A3AFBA;--ok:#7CE08A;--warn:#F2B84B;--bad:#F0604D}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+#stageWrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;background:#0c1013}
+#stage{position:relative;max-width:100%;max-height:100%;aspect-ratio:4/3;height:100%}
+video,canvas{position:absolute;inset:0;width:100%;height:100%}
+video{object-fit:contain}
+canvas{touch-action:manipulation}
+#hud{position:absolute;left:0;right:0;top:0;padding:max(12px,env(safe-area-inset-top)) 14px 0;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
+.chip{background:rgba(16,20,24,.78);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px}
+#count{position:absolute;left:16px;top:64px;pointer-events:none}
+#count small{display:block;font-size:12px;letter-spacing:.08em;color:var(--mut)}
+#count b{font-size:84px;line-height:1;font-weight:800}
+#cur{position:absolute;right:16px;top:64px;pointer-events:none;text-align:right;font-size:13px;color:var(--mut)}
+#cur b{display:block;font-size:34px;color:var(--tx)}
+#msg{position:absolute;left:0;right:0;top:44%;text-align:center;font-size:18px;font-weight:700;padding:0 24px;pointer-events:none;text-shadow:0 1px 6px #000}
+#bar{position:absolute;left:24px;right:24px;top:56%;height:8px;border-radius:4px;background:rgba(42,51,59,.9);display:none}
+#bar i{display:block;height:8px;border-radius:4px;background:var(--ok);width:0}
+#panel{max-height:46vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:14px 16px max(14px,env(safe-area-inset-bottom))}
+#last{font-size:14px;min-height:20px}
+#info{font-size:12px;color:var(--mut);margin-top:4px;min-height:16px}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
+button,select,input{font:inherit;min-height:44px;border-radius:12px;border:1px solid var(--line);background:#101418;color:var(--tx);padding:0 14px}
+button.main{background:var(--ok);color:#0B1A10;font-weight:700;border:0;flex:1}
+input[type=number]{width:78px}
+label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}
+#sum,#histBox{display:none;position:fixed;inset:0;z-index:10;background:#1A2026;overflow:auto;padding:12px 16px max(14px,env(safe-area-inset-bottom));font-size:13px;line-height:1.5}
+#sum{z-index:11}
+.kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+.kpi div{background:#101418;border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:11px;color:var(--mut)}
+.kpi b{display:block;font-size:18px;color:var(--tx)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stageWrap">
+    <div id="stage">
+      <video id="v" playsinline muted></video>
+      <canvas id="c"></canvas>
+      <div id="hud"><span class="chip" id="chipState">Pronto</span><span class="chip" id="chipFps">-</span></div>
+      <div id="count"><small>RIPETIZIONE</small><b id="n">0</b></div>
+      <div id="cur"><span id="curL">ALTEZZA</span><b id="curV">-</b></div>
+      <div id="msg"></div>
+      <div id="bar"><i id="barI"></i></div>
+    </div>
+  </div>
+  <div id="panel">
+    <div id="last">Premi "Avvia". Poi tocca il centro del disco e il suo bordo.</div>
+    <div id="sum"></div>
+    <div id="histBox"></div>
+    <div id="info"></div>
+    <div class="row" style="margin-top:8px">
+      <label style="flex:1;font-size:13px">Esercizio
+        <select id="ex" style="flex:1;font-weight:700"><option>Squat</option><option>Affondi</option><option>Bulgaro</option><option>Stacco</option></select></label>
+      <label>Profondità target cm <input type="number" id="tgt" value="" min="0" max="120" inputmode="numeric" placeholder="-" style="width:70px"></label>
+    </div>
+    <div class="row">
+      <button class="main" id="go">Avvia</button>
+      <button id="stopSet" style="flex:1">Termina serie</button>
+    </div>
+    <div class="row">
+      <button id="hist" style="flex:1">Storico</button>
+      <button id="disc" style="flex:1">Rimetti disco</button>
+      <button id="cfgBtn" style="flex:1">Impostazioni</button>
+    </div>
+    <div id="cfgBox" style="display:none;margin-top:6px">
+      <div class="row">
+        <button id="cam">Camera: posteriore</button>
+        <label>Formato <select id="fmt"><option>4:3</option><option>16:9</option><option>9:16</option></select></label>
+      </div>
+      <div class="row">
+        <label>Diametro disco cm (il più grande) <input type="number" id="dia" value="45" min="20" max="60" step="0.5" inputmode="decimal" style="width:70px"></label>
+      </div>
+      <div class="row">
+        <label>Nuova serie automatica dopo (s, 0 = solo a mano) <input type="number" id="rearmS" value="60" min="0" step="10" inputmode="numeric" style="width:70px"></label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="voice" checked style="min-height:0;width:20px;height:20px"> Voce (conta le rip)</label>
+        <label><input type="checkbox" id="sayV" checked style="min-height:0;width:20px;height:20px"> Dì la velocità</label>
+        <label><input type="checkbox" id="beepOn" checked style="min-height:0;width:20px;height:20px"> Beep alla profondità</label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function fmt(x, d = 1) { return x.toFixed(d).replace('.', ','); }
+function mean(a) { return a.reduce((x, y) => x + y, 0) / a.length; }
+function medOf(a) { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; }
+function lossOf(vs) {
+  const k = Math.min(3, Math.floor(vs.length / 2)); if (k < 1) return 0;
+  const f = mean(vs.slice(0, k)), l = mean(vs.slice(-k));
+  return f > 0 ? Math.max((f - l) / f * 100, 0) : 0;
+}
+// dir -1 = il bilanciere scende e poi sale (squat, affondi, bulgaro); +1 = sale e poi scende (stacco)
+const XCFG = {
+  Squat:   { dir: -1, start: 8,  min: 18, needMove: true },
+  Affondi: { dir: -1, start: 8,  min: 15, needMove: true },
+  Bulgaro: { dir: -1, start: 8,  min: 15, needMove: true },
+  Stacco:  { dir: 1,  start: 10, min: 25, needMove: false }
+};
+function depthState(dp, tgt) { if (!tgt) return ''; return dp >= tgt - 2 ? 'ok' : dp >= tgt - 5 ? 'bo' : 'err'; }
+
+// ---------- inseguimento del disco: si cerca il bordo circolare (disco scuro su sfondo piu chiaro) ----------
+class Tracker {
+  constructor(W, H) { this.W = W; this.H = H; this.lost = false; this.lostFrames = 0; this.vx = 0; this.vy = 0; this.sgn = 1; this.na = 48; this.cs = new Float32Array(48); this.sn = new Float32Array(48); for (let i = 0; i < 48; i++) { this.cs[i] = Math.cos(2 * Math.PI * i / 48); this.sn[i] = Math.sin(2 * Math.PI * i / 48); } }
+  score(g, px, py) {
+    const R = this.R, W = this.W, H = this.H, cs = this.cs, sn = this.sn, sg = this.sgn; let s = 0, n = 0;
+    for (let k = -2; k <= 2; k += 2) {
+      const r0 = R + k - 3, r1 = R + k + 3;
+      for (let i = 0; i < 48; i++) {
+        const x0 = Math.round(px + r0 * cs[i]), y0 = Math.round(py + r0 * sn[i]), x1 = Math.round(px + r1 * cs[i]), y1 = Math.round(py + r1 * sn[i]);
+        if (x0 < 0 || y0 < 0 || x1 < 0 || y1 < 0 || x0 >= W || x1 >= W || y0 >= H || y1 >= H) continue;
+        let d = sg * (g[y1 * W + x1] - g[y0 * W + x0]); if (d < 0) d = 0; else if (d > 60) d = 60; s += d; n++;
+      }
+    }
+    return n < 72 ? 0 : s / n;
+  }
+  best(g, cx, cy, s, st) {
+    let b = -1, bx = cx, by = cy;
+    for (let dy = -s; dy <= s; dy += st) for (let dx = -s; dx <= s; dx += st) { const c = this.score(g, cx + dx, cy + dy); if (c > b) { b = c; bx = cx + dx; by = cy + dy; } }
+    return [b, bx, by];
+  }
+  init(g, cx, cy, R) {
+    this.R = R; cx = Math.round(cx); cy = Math.round(cy);
+    this.sgn = 1; const p = this.best(g, cx, cy, 8, 2); this.sgn = -1; const q = this.best(g, cx, cy, 8, 2);
+    let r = p; if (q[0] > p[0] * 1.3) { this.sgn = -1; r = q; } else this.sgn = 1;
+    const f = this.best(g, r[1], r[2], 2, 1);
+    this.x = f[1]; this.y = f[2]; this.ema = Math.max(f[0], 1); this.s0 = this.ema;
+  }
+  step(g) {
+    const lost = this.lost, R = this.R;
+    const cx = Math.round(this.x + (lost ? 0 : this.vx)), cy = Math.round(this.y + (lost ? 0 : this.vy));
+    let r = lost ? this.best(g, cx, cy, Math.round(R * 1.2), 4) : this.best(g, cx, cy, Math.max(10, Math.round(R * 0.45)), 2);
+    if (!lost) r = this.best(g, r[1], r[2], 2, 1);
+    const sc = r[0], ok = sc >= Math.max(5, (lost ? 0.75 : 0.55) * this.ema);
+    if (ok) {
+      let fx = r[1], fy = r[2];
+      const c0 = sc, cl = this.score(g, fx - 1, fy), cr = this.score(g, fx + 1, fy), cu = this.score(g, fx, fy - 1), cd = this.score(g, fx, fy + 1);
+      const dx = 2 * c0 - cl - cr, dy = 2 * c0 - cu - cd;
+      if (dx > 0) fx += Math.max(-0.5, Math.min(0.5, (cr - cl) / (2 * dx)));
+      if (dy > 0) fy += Math.max(-0.5, Math.min(0.5, (cd - cu) / (2 * dy)));
+      this.vx = 0.6 * (fx - this.x) + 0.4 * this.vx; this.vy = 0.6 * (fy - this.y) + 0.4 * this.vy;
+      this.x = fx; this.y = fy; this.lost = false; this.lostFrames = 0; this.ema = 0.97 * this.ema + 0.03 * sc;
+    } else { this.lost = true; this.lostFrames++; this.vx = 0; this.vy = 0; }
+    return { x: this.x, y: this.y, ok, score: sc / this.s0 * 100 };
+  }
+}
+
+// ---------- logica della serie: calibrazione, ripetizioni, metriche (senza DOM, testabile) ----------
+class Coach {
+  constructor(ex, k, tgt) {
+    this.ex = ex; this.cfg = XCFG[ex] || XCFG.Squat; this.k = k; this.tgt = tgt > 0 ? tgt : 0;
+    this.phase = 'cal'; this.reps = []; this.trace = []; this.buf = []; this.hs = null; this.moved = false; this.anchor = null; this.mm = null;
+    this.t00 = null; this.lostSince = null; this.lastTr = 0; this.s = 'top'; this.lastLow = 0; this.lastRepT = 0; this.prog = 0; this.exc = 0; this.base = null; this.reason = '';
+  }
+  stop(reason) { this.phase = 'done'; this.reason = reason; }
+  update(t, xpx, ypx, ok) {
+    const ev = [], R = (extra) => Object.assign({ phase: this.phase, prog: this.prog, exc: this.exc, ev }, extra || {});
+    if (this.phase === 'done') return R();
+    if (this.t00 === null) this.t00 = t;
+    if (!ok) {
+      if (this.lostSince === null) this.lostSince = t;
+      if (t - this.lostSince >= 3) {
+        if (this.reps.length) { this.stop('lost'); ev.push('end'); }
+        else if (!this.lostFlag) { this.lostFlag = true; ev.push('lost0'); }
+      }
+      return R({ lost: true });
+    }
+    this.lostSince = null; this.lostFlag = false;
+    const h = -ypx * this.k, x = xpx * this.k, c = this.cfg, dir = c.dir;
+    this.hs = this.hs === null ? h : this.hs + 0.6 * (h - this.hs); const hs = this.hs;
+    this.buf.push({ t, h: hs }); while (this.buf.length > 3 && t - this.buf[0].t > 0.2) this.buf.shift();
+    let v = 0;
+    if (this.buf.length >= 3) {
+      const n = this.buf.length; let mt = 0, mh = 0; for (const b of this.buf) { mt += b.t; mh += b.h; } mt /= n; mh /= n;
+      let num = 0, den = 0; for (const b of this.buf) { num += (b.t - mt) * (b.h - mh); den += (b.t - mt) * (b.t - mt); } v = den > 0 ? num / den : 0;
+    }
+    if (this.phase === 'cal') {
+      if (!this.mm) this.mm = { lo: hs, hi: hs }; this.mm.lo = Math.min(this.mm.lo, hs); this.mm.hi = Math.max(this.mm.hi, hs);
+      if (c.needMove && !this.moved) {
+        if (this.mm.hi - this.mm.lo > 4 || t - this.t00 > 20) { this.moved = true; this.anchor = null; } else return R({ wait: 'move', prog: 0 });
+      }
+      if (!this.anchor || Math.abs(hs - this.anchor.h) > 1.5 || Math.abs(x - this.anchor.x) > 3) this.anchor = { h: hs, x, t, a: [hs] }; else this.anchor.a.push(hs);
+      this.prog = Math.min(1, (t - this.anchor.t) / 3);
+      if (this.prog >= 1) { this.base = mean(this.anchor.a); this.phase = 'ready'; this.lastRepT = t; ev.push('ready'); }
+      return R();
+    }
+    const exc = dir < 0 ? this.base - hs : hs - this.base; this.exc = exc;
+    if (t - this.lastTr >= 0.1) { this.lastTr = t; this.trace.push(+(hs - this.base).toFixed(1)); }
+    if (this.s === 'top') {
+      if (exc <= 2) this.lastLow = t;
+      if (exc > c.start) { this.s = 'out'; this.r = { t0: this.lastLow || t, maxE: exc, tb: t, peak: 0, xmin: x, xmax: x, sm: [] }; this.cued = false; }
+      else if (c.needMove && hs - this.base > 10 && this.reps.length) { this.stop('rerack'); ev.push('end'); }
+      else if (this.reps.length && t - this.lastRepT > 8) { this.stop('idle'); ev.push('end'); }
+      return R({ v });
+    }
+    const r = this.r; r.xmin = Math.min(r.xmin, x); r.xmax = Math.max(r.xmax, x); r.sm.push([t, exc]);
+    if (dir < 0) { if (exc > r.maxE) { r.maxE = exc; r.tb = t; r.peak = 0; } else r.peak = Math.max(r.peak, v); }
+    else { if (exc > r.maxE) { r.maxE = exc; r.tb = t; } r.peak = Math.max(r.peak, v); }
+    if (dir < 0 && this.tgt && !this.cued && v < 0 && exc >= this.tgt - 1.5) { this.cued = true; ev.push('cue'); }
+    const endCm = Math.max(4, 0.12 * r.maxE);
+    if (exc <= endCm) {
+      this.s = 'top'; this.lastLow = t;
+      if (r.maxE >= c.min) {
+        const first = r.tb - r.t0, second = t - r.tb;
+        const up = dir < 0 ? second : first, dn = dir < 0 ? first : second;
+        const dist = dir < 0 ? r.maxE - exc : r.maxE - 2;
+        let pz = 0; for (let i = 1; i < r.sm.length; i++) if (r.sm[i][1] >= r.maxE - 3) pz += r.sm[i][0] - r.sm[i - 1][0];
+        const rep = { n: this.reps.length + 1, dp: r.maxE, v: up > 0.1 ? dist / 100 / up : 0, p: r.peak / 100, dn, up, pz, x: r.xmax - r.xmin };
+        this.reps.push(rep); this.lastRepT = t; ev.push('rep');
+        return R({ v, rep });
+      }
+    }
+    return R({ v });
+  }
+  summary() {
+    let ch = this.trace; if (ch.length > 150) { const o = [], f = (ch.length - 1) / 149; for (let i = 0; i < 150; i++) o.push(ch[Math.round(i * f)]); ch = o; }
+    return { ex: this.ex, tgt: this.tgt, reps: this.reps, ch, end: this.reason };
+  }
+}
+if (typeof module !== 'undefined') module.exports = { Tracker, Coach, XCFG, depthState, lossOf, mean, medOf };
+</script>
+
+<script>
+(function () {
+const $ = id => document.getElementById(id);
+const v = $('v'), c = $('c'), g2 = c.getContext('2d');
+const W = 480; let H = 360;
+const wc = document.createElement('canvas'), wctx = wc.getContext('2d', { willReadFrequently: true });
+let gray = null, stream = null, running = false, wake = null, facing = 'environment', mode = 'off', tracker = null, coach = null, sel = null;
+let rearmTimer = null, trail = [], audio = null, lastTs = 0, fpsC = 0, fpsT = performance.now(), fps = 0, procMs = 0;
+const FMT = { '4:3': { width: { ideal: 1280 }, height: { ideal: 960 } }, '16:9': { width: { ideal: 1280 }, height: { ideal: 720 } }, '9:16': { width: { ideal: 720 }, height: { ideal: 1280 } } };
+const store = { get(k, d) { try { const x = localStorage.getItem(k); return x === null ? d : x; } catch (e) { return d; } }, set(k, x) { try { localStorage.setItem(k, x); } catch (e) {} } };
+
+function speak(txt) {
+  if (!$('voice').checked || !('speechSynthesis' in window)) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(txt); u.lang = 'it-IT'; u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {}
+}
+function audioInit() { try { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch (e) {} }
+function beep(f = 880, d = 0.14) {
+  if (!$('beepOn').checked) return; audioInit();
+  try { const o = audio.createOscillator(), gn = audio.createGain(); o.frequency.value = f; gn.gain.value = 0.3; o.connect(gn); gn.connect(audio.destination); o.start(); o.stop(audio.currentTime + d); } catch (e) {}
+}
+function say(t) { $('msg').textContent = t || ''; }
+function chip(t) { $('chipState').textContent = t; }
+
+// ---- impostazioni ----
+$('dia').value = store.get('bdia', '45'); $('rearmS').value = store.get('brearm', '60'); $('fmt').value = store.get('bfmt', '4:3');
+$('ex').value = store.get('bex', 'Squat'); $('tgt').value = store.get('btgt_' + $('ex').value, '');
+['dia', 'rearmS', 'fmt'].forEach(id => { $(id).onchange = () => { store.set({ dia: 'bdia', rearmS: 'brearm', fmt: 'bfmt' }[id], $(id).value); if (id === 'dia' && tracker && mode === 'track') newCoach(); }; });
+$('tgt').onchange = () => { store.set('btgt_' + $('ex').value, $('tgt').value); if (coach) coach.tgt = parseFloat($('tgt').value) || 0; };
+$('ex').onchange = () => { store.set('bex', $('ex').value); $('tgt').value = store.get('btgt_' + $('ex').value, ''); if (running && tracker && mode === 'track') newCoach(); };
+$('cfgBtn').onclick = () => { const b = $('cfgBox'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; };
+$('cam').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; $('cam').textContent = 'Camera: ' + (facing === 'user' ? 'frontale' : 'posteriore'); if (running) { stop(); start(); } };
+
+// ---- camera ----
+async function start() {
+  $('go').disabled = true;
+  try {
+    audioInit(); speak(' ');
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, ...FMT[$('fmt').value], frameRate: { ideal: 60 } }, audio: false });
+    try { const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities && tr.getCapabilities(); if (cap && cap.zoom) await tr.applyConstraints({ advanced: [{ zoom: cap.zoom.min }] }); } catch (e) {}
+    v.srcObject = stream; await v.play();
+    H = Math.round(W * v.videoHeight / v.videoWidth); wc.width = W; wc.height = H; c.width = W; c.height = H; gray = new Uint8Array(W * H);
+    $('stage').style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
+    try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+    tracker = null; coach = null; trail = []; mode = 'sel1'; running = true; lastTs = 0;
+    $('go').textContent = 'Ricomincia'; $('go').disabled = false; $('sum').style.display = 'none';
+    $('last').textContent = 'Inquadra il disco di lato, telefono dritto e fermo.';
+    schedule();
+  } catch (e) { $('go').disabled = false; $('last').textContent = 'Errore camera: ' + (e && e.message ? e.message : e); }
+}
+function stop() {
+  running = false; clearTimeout(rearmTimer);
+  try { stream && stream.getTracks().forEach(t => t.stop()); } catch (e) {} stream = null;
+  try { wake && wake.release(); } catch (e) {} wake = null; mode = 'off'; say(''); chip('Fermo');
+}
+function schedule() { if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(onFrame); else requestAnimationFrame(t => onFrame(t, null)); }
+
+// ---- selezione disco: tocco sul centro, poi sul bordo ----
+function refineR(gr, cx, cy, R) {
+  let best = R, bv = 0;
+  for (let r = Math.round(R * 0.88); r <= Math.round(R * 1.12); r++) {
+    let s = 0, n = 0;
+    for (let a = 0; a < 360; a += 5) {
+      const ca = Math.cos(a * Math.PI / 180), sa = Math.sin(a * Math.PI / 180);
+      const x1 = Math.round(cx + (r + 2) * ca), y1 = Math.round(cy + (r + 2) * sa), x0 = Math.round(cx + (r - 2) * ca), y0 = Math.round(cy + (r - 2) * sa);
+      if (x1 < 0 || y1 < 0 || x0 < 0 || y0 < 0 || x1 >= W || y1 >= H || x0 >= W || y0 >= H) continue;
+      s += Math.abs(gr[y1 * W + x1] - gr[y0 * W + x0]); n++;
+    }
+    if (n > 40) { s /= n; if (s > bv) { bv = s; best = r; } }
+  }
+  return bv > 14 ? best : R;
+}
+c.addEventListener('pointerdown', e => {
+  if (!running || !gray) return; audioInit();
+  const r = c.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W, py = (e.clientY - r.top) / r.height * H;
+  if (mode === 'sel1') { sel = { x: px, y: py }; mode = 'sel2'; }
+  else if (mode === 'sel2') {
+    const R0 = Math.hypot(px - sel.x, py - sel.y); if (R0 < 8) return;
+    const R = refineR(gray, sel.x, sel.y, R0); tracker = new Tracker(W, H); tracker.init(gray, sel.x, sel.y, R); trail = []; newCoach(); mode = 'track';
+  }
+});
+$('disc').onclick = () => { if (!running) return; clearTimeout(rearmTimer); tracker = null; coach = null; trail = []; mode = 'sel1'; };
+
+function newCoach() {
+  const ex = $('ex').value, dia = parseFloat($('dia').value) || 45;
+  coach = new Coach(ex, dia / (2 * tracker.R), parseFloat($('tgt').value) || 0); $('n').textContent = '0';
+  $('last').textContent = XCFG[ex].needMove ? 'Stacca il bilanciere, poi resta fermo 3 secondi.' : 'Mettiti in posizione e resta fermo 3 secondi.';
+}
+
+// ---- ciclo dei fotogrammi ----
+function onFrame(now, md) {
+  if (!running) return; schedule();
+  const p0 = performance.now();
+  wctx.drawImage(v, 0, 0, W, H); const d = wctx.getImageData(0, 0, W, H).data;
+  for (let i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+  const ts = ((md && md.captureTime) || now) / 1000; if (ts <= lastTs) return; lastTs = ts;
+  let res = null;
+  if (mode === 'track' && tracker) {
+    res = tracker.step(gray);
+    if (res.ok) { trail.push([res.x, res.y]); if (trail.length > 90) trail.shift(); }
+    if (coach && coach.phase !== 'done') handle(coach.update(ts, res.x, res.y, res.ok));
+  }
+  procMs = 0.9 * procMs + 0.1 * (performance.now() - p0); fpsC++;
+  if (now - fpsT > 1000) { fps = fpsC * 1000 / (now - fpsT); fpsC = 0; fpsT = now; $('chipFps').textContent = fps.toFixed(0) + ' fps · ' + procMs.toFixed(0) + ' ms'; updInfo(res); }
+  draw(res);
+}
+function updInfo(res) {
+  if (!tracker || !tracker.R) { $('info').textContent = ''; return; }
+  const mm = (parseFloat($('dia').value) || 45) * 10 / (2 * tracker.R);
+  $('info').textContent = `Disco R=${tracker.R}px · 1 px = ${mm.toFixed(1)} mm · aggancio ${res ? res.score.toFixed(0) : '-'}%`;
+}
+function handle(st) {
+  const k = coach.cfg;
+  for (const e of st.ev) {
+    if (e === 'ready') { speak('Via'); beep(660, 0.2); say(''); $('bar').style.display = 'none'; }
+    else if (e === 'cue') beep(880, 0.15);
+    else if (e === 'rep') {
+      const r = st.rep, ds = depthState(r.dp, coach.tgt); $('n').textContent = r.n;
+      $('last').textContent = `Rip ${r.n} · ${fmt(r.v, 2)} m/s · ${k.dir < 0 ? 'prof.' : 'alzata'} ${fmt(r.dp, 0)} cm`;
+      let s = String(r.n); if ($('sayV').checked) s += ', ' + fmt(r.v, 2); if (ds === 'err') s += '. Più giù'; speak(s);
+    }
+    else if (e === 'lost0') { say('Disco perso: usa "Rimetti disco"'); }
+    else if (e === 'end') endSet();
+  }
+  const m = { cal: 'Calibrazione', ready: 'Pronto', done: 'Serie finita' };
+  chip(st.lost ? 'Disco perso' : m[coach.phase] || '');
+  if (coach.phase === 'cal') {
+    if (st.wait === 'move') { say('Stacca il bilanciere'); $('bar').style.display = 'none'; }
+    else { say('Resta fermo…'); $('bar').style.display = 'block'; $('barI').style.width = (st.prog * 100) + '%'; }
+  } else if (coach.phase === 'ready' && !st.lost) say('');
+}
+function draw(res) {
+  g2.clearRect(0, 0, W, H); g2.lineWidth = 2;
+  if (mode === 'sel1') { chip('Scegli il disco'); say('Tocca il CENTRO del disco (la parte argento)'); $('curV').textContent = '-'; }
+  else if (mode === 'sel2') {
+    chip('Scegli il disco'); say('Ora tocca il BORDO esterno del disco');
+    g2.strokeStyle = '#F2B84B'; g2.beginPath(); g2.arc(sel.x, sel.y, 5, 0, 7); g2.stroke();
+  } else if (mode === 'track' && tracker) {
+    if (!coach || coach.phase === 'done') chip('Serie finita');
+    const ok = res ? res.ok : true; g2.strokeStyle = ok ? '#7CE08A' : '#F0604D';
+    g2.beginPath(); g2.arc(tracker.x, tracker.y, tracker.R, 0, 7); g2.stroke();
+    g2.beginPath(); g2.moveTo(tracker.x - 8, tracker.y); g2.lineTo(tracker.x + 8, tracker.y); g2.moveTo(tracker.x, tracker.y - 8); g2.lineTo(tracker.x, tracker.y + 8); g2.stroke();
+    if (trail.length > 2) { g2.strokeStyle = 'rgba(242,184,75,.8)'; g2.beginPath(); trail.forEach((p, i) => i ? g2.lineTo(p[0], p[1]) : g2.moveTo(p[0], p[1])); g2.stroke(); }
+    if (coach && coach.base !== null) {
+      const yb = -coach.base / coach.k; g2.setLineDash([8, 6]); g2.strokeStyle = 'rgba(232,237,241,.6)';
+      g2.beginPath(); g2.moveTo(0, yb); g2.lineTo(W, yb); g2.stroke();
+      if (coach.tgt && coach.cfg.dir < 0) { const yt = yb + coach.tgt / coach.k; g2.strokeStyle = 'rgba(242,184,75,.95)'; g2.beginPath(); g2.moveTo(0, yt); g2.lineTo(W, yt); g2.stroke(); }
+      g2.setLineDash([]);
+      $('curV').textContent = fmt(coach.exc, 0) + ' cm'; $('curL').textContent = coach.cfg.dir < 0 ? 'SOTTO LA PARTENZA' : 'ALZATA';
+    }
+  }
+}
+
+// ---- fine serie, salvataggio, rearm ----
+function loadHist() { try { return JSON.parse(store.get('bsessions', '[]')); } catch (e) { return []; } }
+function endSet() {
+  if (!coach || coach.saved) return; coach.saved = true; if (coach.phase !== 'done') coach.stop('manual');
+  clearTimeout(rearmTimer); const rs = parseFloat($('rearmS').value);
+  const se = coach.summary(); se.d = Date.now(); chip('Serie finita');
+  if (se.reps.length) {
+    const a = loadHist(); a.push(se); store.set('bsessions', JSON.stringify(a.slice(-500)));
+    showSession(se, $('sum')); const st = stats(se); speak(`Serie finita. ${se.reps.length} ripetizioni, ${fmt(st.avg, 2)} metri al secondo.`);
+  } else $('last').textContent = 'Nessuna ripetizione valida in questa serie.';
+  if (rs > 0) rearmTimer = setTimeout(rearm, rs * 1000);
+}
+function rearm() { clearTimeout(rearmTimer); if (tracker && !tracker.lost) { newCoach(); mode = 'track'; } else { tracker = null; coach = null; mode = 'sel1'; } }
+$('stopSet').onclick = () => {
+  if (!coach) { $('last').textContent = 'Prima scegli il disco.'; return; }
+  if (coach.phase === 'done') { $('last').textContent = 'Serie già chiusa: premi "Ricomincia".'; return; }
+  if (!coach.reps.length) { $('last').textContent = 'Nessuna ripetizione ancora: niente da chiudere.'; return; }
+  endSet();
+};
+$('go').onclick = () => { if (running && coach && coach.phase === 'done') rearm(); else { stop(); start(); } };
+
+// ---- report e storico ----
+function stats(se) { const vs = se.reps.map(r => r.v); return { avg: mean(vs), best: Math.max(...vs), loss: lossOf(vs), med: medOf(vs), dp: mean(se.reps.map(r => r.dp)) }; }
+function wrapLines(text, font, maxW) {
+  const g = document.createElement('canvas').getContext('2d'); g.font = font; const out = []; let cur = '';
+  for (const w of text.split(' ')) { const t = cur ? cur + ' ' + w : w; if (g.measureText(t).width > maxW && cur) { out.push(cur); cur = w; } else cur = t; }
+  if (cur) out.push(cur); return out;
+}
+function drawTable(title, head, rows, note) {
+  const Wd = 1000, rh = 60, pad = 30, F = '26px system-ui,sans-serif';
+  const lines = note ? wrapLines(note, F, Wd - 2 * pad) : [];
+  const y0 = pad + 70 + lines.length * 36 + (lines.length ? 12 : 0), Hh = y0 + rh * (rows.length + 1) + pad;
+  const cv = document.createElement('canvas'); cv.width = Wd; cv.height = Hh; const g = cv.getContext('2d');
+  g.fillStyle = '#101418'; g.fillRect(0, 0, Wd, Hh);
+  g.textAlign = 'left'; g.fillStyle = '#E8EDF1'; g.font = 'bold 34px system-ui,sans-serif'; g.fillText(title, pad, pad + 36);
+  g.font = F; g.fillStyle = '#A3AFBA'; lines.forEach((l, i) => g.fillText(l, pad, pad + 84 + i * 36));
+  const cw = (Wd - 2 * pad) / head.length;
+  const put = (t, i, y) => { g.textAlign = i ? 'right' : 'left'; g.fillText(t, i ? pad + cw * (i + 1) : pad, y); };
+  g.fillStyle = '#A3AFBA'; head.forEach((h, i) => put(h, i, y0 + 40));
+  rows.forEach((r, j) => { const y = y0 + rh * (j + 1);
+    g.strokeStyle = '#2A333B'; g.beginPath(); g.moveTo(pad, y); g.lineTo(Wd - pad, y); g.stroke();
+    r.forEach((cc, i) => { g.fillStyle = (r.cols && r.cols[i]) || (r.warn ? '#F2B84B' : '#E8EDF1'); put(String(cc), i, y + 40); }); });
+  return cv;
+}
+async function shareCanvas(cv, name) {
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png')), file = new File([blob], name + '.png', { type: 'image/png' });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } }
+  catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '.png'; a.click();
+}
+function dayKey(ts) { return new Date(ts).toLocaleDateString('it-IT'); }
+function timeOf(ts) { return new Date(ts).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); }
+function addClose(el) {
+  el.insertAdjacentHTML('afterbegin', '<div style="position:sticky;top:-12px;background:#1A2026;padding:4px 0 8px"><button data-close>Chiudi</button></div>');
+  el.querySelector('[data-close]').onclick = () => { el.style.display = 'none'; }; el.scrollTop = 0;
+}
+function chartSvg(se) {
+  const ch = se.ch || []; if (ch.length < 3) return '';
+  const w = 320, h = 110, p = 4; let lo = Math.min(...ch, se.tgt ? -se.tgt : 0, 0), hi = Math.max(...ch, 0); if (hi - lo < 10) { hi += 5; lo -= 5; }
+  const X = i => p + i / (ch.length - 1) * (w - 2 * p), Y = q => p + (hi - q) / (hi - lo) * (h - 2 * p);
+  const path = ch.map((q, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(q).toFixed(1)).join('');
+  const dir = (XCFG[se.ex] || XCFG.Squat).dir;
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="background:#101418;border-radius:10px;margin:6px 0"><line x1="0" x2="${w}" y1="${Y(0)}" y2="${Y(0)}" stroke="#A3AFBA" stroke-dasharray="4 4" stroke-width="1"/>` +
+    (se.tgt && dir < 0 ? `<line x1="0" x2="${w}" y1="${Y(-se.tgt)}" y2="${Y(-se.tgt)}" stroke="#F2B84B" stroke-dasharray="4 3" stroke-width="1.2"/>` : '') +
+    `<path d="${path}" fill="none" stroke="#7CE08A" stroke-width="1.8"/></svg><div style="color:var(--mut);font-size:11px">Altezza del bilanciere nel tempo (tratteggio bianco = partenza${se.tgt && dir < 0 ? ', arancio = target' : ''})</div>`;
+}
+const COL = { ok: '#7CE08A', bo: '#F2B84B', err: '#F0604D', '': '#E8EDF1' };
+function findings(se, st) {
+  const out = [], dir = (XCFG[se.ex] || XCFG.Squat).dir, n = se.reps.length;
+  if (n >= 3) out.push(st.loss >= 20 ? `⚠ Calo di velocità ${fmt(st.loss, 0)}%: sopra il 20%, la serie ti ha affaticato molto.` : `Calo di velocità ${fmt(st.loss, 0)}% (sotto il 20%).`);
+  const dps = se.reps.map(r => r.dp), rng = Math.max(...dps) - Math.min(...dps);
+  if (se.tgt && dir < 0) {
+    const bad = se.reps.filter(r => depthState(r.dp, se.tgt) === 'err').length;
+    out.push(bad ? `⚠ ${bad} rip su ${n} sotto il target di ${fmt(se.tgt, 0)} cm. Media ${fmt(st.dp, 0)} cm.` : `Tutte le rip hanno raggiunto il target di ${fmt(se.tgt, 0)} cm (media ${fmt(st.dp, 0)}).`);
+  }
+  if (n >= 2) out.push(rng > 6 ? `⚠ Profondità irregolare: da ${fmt(Math.min(...dps), 0)} a ${fmt(Math.max(...dps), 0)} cm.` : `Profondità costante (scarto ${fmt(rng, 0)} cm).`);
+  const px = Math.max(...se.reps.map(r => r.x));
+  out.push(px > 8 ? `⚠ Il bilanciere si sposta in orizzontale fino a ${fmt(px, 0)} cm: guarda busto e carico sul piede.` : `Traiettoria quasi verticale (max ${fmt(px, 0)} cm).`);
+  const bad = se.reps.filter(r => Math.abs(r.v - st.med) > 0.4 * st.med).length;
+  if (bad) out.push(`? ${bad} rip con velocità molto diversa dalle altre: misura incerta.`);
+  return out;
+}
+function showSession(se, el) {
+  const st = stats(se), cfg = XCFG[se.ex] || XCFG.Squat, up = cfg.dir > 0, n = se.reps.length;
+  const isBad = r => Math.abs(r.v - st.med) > 0.4 * st.med;
+  el.style.display = 'block';
+  el.innerHTML = `<b>${se.ex} · ${dayKey(se.d)} ${timeOf(se.d)} · ${n} rip</b>` +
+    `<div class="kpi"><div>Velocità media<b>${fmt(st.avg, 2)}</b>m/s</div><div>Più veloce<b>${fmt(st.best, 2)}</b>m/s</div><div>Calo<b>${fmt(st.loss, 0)}%</b>prima vs ultime</div></div>` +
+    chartSvg(se) +
+    `<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:12px;text-align:right"><tr style="color:var(--mut)"><td style="text-align:left">Rip</td><td>${up ? 'Alz' : 'Prof'} cm</td><td>m/s</td><td>Picco</td><td>Giù s</td><td>Su s</td><td>Trai cm</td></tr>` +
+    se.reps.map(r => { const bad = isBad(r), ds = depthState(r.dp, se.tgt);
+      return `<tr style="border-top:1px solid var(--line)${bad ? ';color:var(--warn)' : ''}"><td style="text-align:left">${r.n}</td><td style="color:${COL[ds]}">${fmt(r.dp, 0)}</td><td>${fmt(r.v, 2)}${bad ? ' ?' : ''}</td><td>${fmt(r.p, 2)}</td><td>${fmt(r.dn)}</td><td>${fmt(r.up)}</td><td>${fmt(r.x, 0)}</td></tr>`; }).join('') + `</table>` +
+    `<div style="margin-top:8px">` + findings(se, st).map(f => `<div style="margin:3px 0">${f}</div>`).join('') + `</div>` +
+    `<div class="row"><button data-share>Condividi tabella</button>${cfg.dir < 0 ? '<button data-tgt>Usa la media come target</button>' : ''}</div>`;
+  el.querySelector('[data-share]').onclick = () => {
+    const rows = se.reps.map(r => { const a = [r.n, fmt(r.dp, 0), fmt(r.v, 2) + (isBad(r) ? ' ?' : ''), fmt(r.p, 2), fmt(r.dn), fmt(r.up), fmt(r.x, 0)]; a.warn = isBad(r); a.cols = [null, COL[depthState(r.dp, se.tgt)]]; return a; });
+    shareCanvas(drawTable(`${se.ex} ${dayKey(se.d)} ${timeOf(se.d)} - ${n} rip, ${fmt(st.avg, 2)} m/s, calo ${fmt(st.loss, 0)}%`, ['Rip', up ? 'Alz cm' : 'Prof cm', 'm/s', 'Picco', 'Giu s', 'Su s', 'Trai cm'], rows), 'serie-' + se.d);
+  };
+  const tb = el.querySelector('[data-tgt]');
+  if (tb) tb.onclick = () => { const t = Math.round(st.dp); $('tgt').value = t; store.set('btgt_' + se.ex, String(t)); if (coach) coach.tgt = t; tb.textContent = `Target impostato: ${t} cm`; };
+  addClose(el);
+}
+const DAYHEAD = ['Ora', 'Esercizio', 'Rip', 'm/s', 'Calo', 'Prof.'];
+function dayRows(day) { return [...day].reverse().map(se => { const st = stats(se); return [timeOf(se.d), se.ex, se.reps.length, fmt(st.avg, 2), fmt(st.loss, 0) + '%', fmt(st.dp, 0)]; }); }
+$('hist').onclick = () => {
+  const box = $('histBox'), a = loadHist();
+  if (box.style.display === 'block') { box.style.display = 'none'; return; }
+  $('sum').style.display = 'none'; box.style.display = 'block';
+  if (!a.length) { box.textContent = 'Nessuna serie salvata (si salvano su questo telefono).'; addClose(box); return; }
+  const days = new Map(); a.forEach(se => { const k = dayKey(se.d); if (!days.has(k)) days.set(k, []); days.get(k).push(se); });
+  const today = dayKey(Date.now()); box.innerHTML = '';
+  [...days.entries()].reverse().forEach(([k, day], di) => {
+    const n = day.reduce((x, se) => x + se.reps.length, 0), avg = day.reduce((x, se) => x + stats(se).avg * se.reps.length, 0) / n;
+    const title = `${k === today ? 'Oggi' : k} · ${day.length} serie · ${n} rip · ${fmt(avg, 2)} m/s`;
+    const wrap = document.createElement('div'); wrap.style.cssText = 'border-bottom:1px solid var(--line);padding:6px 0';
+    const head = document.createElement('div'); head.style.cssText = 'cursor:pointer;font-weight:700'; head.textContent = title;
+    const body = document.createElement('div'); body.style.display = di === 0 ? 'block' : 'none';
+    const t = document.createElement('table'); t.style.cssText = 'width:100%;border-collapse:collapse;font-size:13px;text-align:right;margin-top:4px';
+    t.innerHTML = '<tr style="color:var(--mut)">' + DAYHEAD.map((h, i) => `<td${i ? '' : ' style="text-align:left"'}>${h}</td>`).join('') + '</tr>';
+    const ordered = [...day].reverse();
+    dayRows(day).forEach((r, i) => { const tr = document.createElement('tr'); tr.style.cssText = 'border-top:1px solid var(--line);cursor:pointer';
+      tr.innerHTML = r.map((x, j) => `<td${j ? '' : ' style="text-align:left"'}>${x}</td>`).join(''); tr.onclick = () => showSession(ordered[i], $('sum')); t.appendChild(tr); });
+    const sh = document.createElement('button'); sh.textContent = 'Condividi tabella giornata'; sh.style.cssText = 'min-height:36px;margin-top:6px';
+    sh.onclick = () => shareCanvas(drawTable(title, DAYHEAD, dayRows(day)), 'giornata-' + k.replace(/\//g, '-'));
+    body.append(t, sh); head.onclick = () => { body.style.display = body.style.display === 'none' ? 'block' : 'none'; };
+    wrap.append(head, body); box.appendChild(wrap);
+  });
+  addClose(box);
+};
+(async () => { try { const p = await navigator.permissions.query({ name: 'camera' }); if (p.state === 'granted') start(); } catch (e) {} })();
+})();
+</script>
+</body>
+</html>
